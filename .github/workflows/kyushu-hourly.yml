@@ -1,8 +1,10 @@
 name: Kyushu hourly forecast recovery and refresh
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
     branches: [main]
+    paths: ['ops/kyushu-hourly/**', '.github/workflows/kyushu-hourly.yml']
+  push:
+    branches: [main, ops/kyushu-hourly-forecast-20261129]
     paths: ['ops/kyushu-hourly/**', '.github/workflows/kyushu-hourly.yml']
   schedule:
     - cron: '2 * * * *'
@@ -14,11 +16,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
-    if: >-
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'ops/kyushu-hourly-forecast-20261129') ||
-      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -32,12 +29,11 @@ jobs:
           python3 -E ops/kyushu-hourly/refresh.py test
       - name: Fetch and validate actual current JST forecast batch
         run: python3 -E ops/kyushu-hourly/refresh.py prepare "$RUNNER_TEMP/kyushu-hourly"
-      - name: Authorized recovery or hourly maintenance of 13 JSON files only
+      - name: Update 13 Kyushu JSON files only
         if: >-
-          (github.event_name == 'pull_request' && github.event.action == 'opened' &&
-           github.event.pull_request.head.repo.full_name == github.repository &&
-           github.event.pull_request.head.ref == 'ops/kyushu-hourly-forecast-20261129') ||
-          (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+          github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/ops/kyushu-hourly-forecast-20261129'))
         env:
           KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}

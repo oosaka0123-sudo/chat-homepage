@@ -45,7 +45,7 @@ jobs:
           from datetime import datetime, timedelta, timezone
           from pathlib import Path
 
-          spots = ["sunabe", "maeda", "zanpa", "toguchi", "suicide", "ikei", "aha"]
+          spots = ["sunabe", "maeda", "zanpa", "toguchi", "suicide", "ikei", "aha", "tengan", "ishikawa", "kochan", "yona", "odo"]
           public_files = {
               "404.html", "about/index.html", "app.js", "contact/index.html", "data/index.json",
               "index.html", "privacy/index.html", "robots.txt", "sitemap.xml", "styles.css",
@@ -113,7 +113,7 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
             "$base/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-index.html"
           grep -Fq "$base/" "$RUNNER_TEMP/okinawa-index.html"
-          for spot in sunabe maeda zanpa toguchi suicide ikei aha; do
+          for spot in sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo; do
             curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
               "$base/spots/$spot/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-$spot.html"
             curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \

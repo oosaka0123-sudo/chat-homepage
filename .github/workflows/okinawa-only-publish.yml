@@ -1,0 +1,122 @@
+name: Deploy Okinawa only
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_blob:
+        description: Git blob SHA of the public Okinawa build archive
+        required: true
+        type: string
+      bundle_sha256:
+        description: SHA-256 of the public build archive
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-okinawa-only
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify public Okinawa build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_BLOB: ${{ inputs.bundle_blob }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$BUNDLE_BLOB" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$BUNDLE_BLOB" --jq .content > "$RUNNER_TEMP/okinawa-pages.b64"
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import io
+          import json
+          import os
+          import zipfile
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          public_files = {
+              "404.html", "about/index.html", "app.js", "contact/index.html", "data/index.json",
+              "data/sunabe.json", "index.html", "privacy/index.html", "robots.txt",
+              "sitemap.xml", "spots/sunabe/index.html", "styles.css",
+          }
+          archive = base64.b64decode(Path(os.environ["RUNNER_TEMP"], "okinawa-pages.b64").read_bytes())
+          if hashlib.sha256(archive).hexdigest() != os.environ["BUNDLE_SHA256"]:
+              raise SystemExit("Okinawa archive checksum mismatch.")
+          with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+              members = bundle.infolist()
+              files = {item.filename for item in members}
+              if files != public_files or len(members) != len(public_files):
+                  raise SystemExit("Okinawa archive contains an unexpected file list.")
+              if sum(item.file_size for item in members) > 25_000_000:
+                  raise SystemExit("Okinawa archive exceeds the supported size.")
+              forecast = json.loads(bundle.read("data/sunabe.json"))
+              if forecast["spot"]["id"] != "sunabe":
+                  raise SystemExit("Okinawa archive does not contain the Sunabe forecast.")
+              now = datetime.now(timezone.utc)
+              for field, max_hours in (("generated_at", 1), ("source_generated_at", 3)):
+                  timestamp = datetime.fromisoformat(forecast[field])
+                  if not now - timedelta(hours=max_hours) <= timestamp <= now + timedelta(minutes=5):
+                      raise SystemExit(f"Okinawa forecast {field} is out of date.")
+              for page in ("index.html", "spots/sunabe/index.html"):
+                  if b"https://okinawa.rss7.net/" not in bundle.read(page):
+                      raise SystemExit(f"Okinawa URL missing from {page}.")
+              root = Path("okinawa-public")
+              for name in sorted(public_files):
+                  destination = root / name
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  destination.write_bytes(bundle.read(name))
+              print("Validated Okinawa public files and Sunabe forecast freshness.")
+          PY
+
+      - name: Install lftp
+        run: sudo apt-get update && sudo apt-get install -y lftp
+
+      - name: Publish only to /okinawa over FTPS
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          LFTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$FTP_USER" ] && [ -n "$LFTP_PASSWORD" ]
+          lftp <<EOF
+          set cmd:fail-exit yes
+          set net:max-retries 2
+          set ftp:ssl-allow true
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:ssl-protect-list true
+          set ssl:verify-certificate true
+          set ssl:check-hostname true
+          open --env-password -u "$FTP_USER" "ftp://ftp.lolipop.jp"
+          mirror -R --parallel=1 "okinawa-public" "/okinawa"
+          bye
+          EOF
+
+      - name: Verify Okinawa production
+        run: |
+          set -euo pipefail
+          base="https://okinawa.rss7.net"
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+            "$base/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-index.html"
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+            "$base/spots/sunabe/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-sunabe.html"
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+            "$base/data/sunabe.json?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-sunabe.json"
+          grep -Fq "$base/" "$RUNNER_TEMP/okinawa-index.html"
+          grep -Fq "$base/spots/sunabe/" "$RUNNER_TEMP/okinawa-sunabe.html"
+          cmp -s okinawa-public/data/sunabe.json "$RUNNER_TEMP/okinawa-sunabe.json" || {
+            echo "::error::Published Sunabe JSON does not match this build exactly."
+            exit 1
+          }
+          echo "Okinawa top, Sunabe page, and Sunabe JSON verified."

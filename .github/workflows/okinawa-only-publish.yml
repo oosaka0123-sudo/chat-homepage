@@ -45,11 +45,13 @@ jobs:
           from datetime import datetime, timedelta, timezone
           from pathlib import Path
 
+          spots = ["sunabe", "maeda", "zanpa", "toguchi", "suicide", "ikei", "aha"]
           public_files = {
               "404.html", "about/index.html", "app.js", "contact/index.html", "data/index.json",
-              "data/sunabe.json", "index.html", "privacy/index.html", "robots.txt",
-              "sitemap.xml", "spots/sunabe/index.html", "styles.css",
+              "index.html", "privacy/index.html", "robots.txt", "sitemap.xml", "styles.css",
           }
+          public_files |= {f"data/{spot}.json" for spot in spots}
+          public_files |= {f"spots/{spot}/index.html" for spot in spots}
           archive = base64.b64decode(Path(os.environ["RUNNER_TEMP"], "okinawa-pages.b64").read_bytes())
           if hashlib.sha256(archive).hexdigest() != os.environ["BUNDLE_SHA256"]:
               raise SystemExit("Okinawa archive checksum mismatch.")
@@ -60,15 +62,16 @@ jobs:
                   raise SystemExit("Okinawa archive contains an unexpected file list.")
               if sum(item.file_size for item in members) > 25_000_000:
                   raise SystemExit("Okinawa archive exceeds the supported size.")
-              forecast = json.loads(bundle.read("data/sunabe.json"))
-              if forecast["spot"]["id"] != "sunabe":
-                  raise SystemExit("Okinawa archive does not contain the Sunabe forecast.")
               now = datetime.now(timezone.utc)
-              for field, max_hours in (("generated_at", 1), ("source_generated_at", 3)):
-                  timestamp = datetime.fromisoformat(forecast[field])
-                  if not now - timedelta(hours=max_hours) <= timestamp <= now + timedelta(minutes=5):
-                      raise SystemExit(f"Okinawa forecast {field} is out of date.")
-              for page in ("index.html", "spots/sunabe/index.html"):
+              for spot in spots:
+                  forecast = json.loads(bundle.read(f"data/{spot}.json"))
+                  if forecast["spot"]["id"] != spot:
+                      raise SystemExit(f"Okinawa archive does not contain the {spot} forecast.")
+                  for field, max_hours in (("generated_at", 1), ("source_generated_at", 3)):
+                      timestamp = datetime.fromisoformat(forecast[field])
+                      if not now - timedelta(hours=max_hours) <= timestamp <= now + timedelta(minutes=5):
+                          raise SystemExit(f"Okinawa forecast {spot} {field} is out of date.")
+              for page in ["index.html"] + [f"spots/{spot}/index.html" for spot in spots]:
                   if b"https://okinawa.rss7.net/" not in bundle.read(page):
                       raise SystemExit(f"Okinawa URL missing from {page}.")
               root = Path("okinawa-public")
@@ -76,7 +79,7 @@ jobs:
                   destination = root / name
                   destination.parent.mkdir(parents=True, exist_ok=True)
                   destination.write_bytes(bundle.read(name))
-              print("Validated Okinawa public files and Sunabe forecast freshness.")
+              print("Validated Okinawa public files and forecast freshness for all 7 spots.")
           PY
 
       - name: Install lftp
@@ -109,14 +112,16 @@ jobs:
           base="https://okinawa.rss7.net"
           curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
             "$base/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-index.html"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-            "$base/spots/sunabe/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-sunabe.html"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-            "$base/data/sunabe.json?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-sunabe.json"
           grep -Fq "$base/" "$RUNNER_TEMP/okinawa-index.html"
-          grep -Fq "$base/spots/sunabe/" "$RUNNER_TEMP/okinawa-sunabe.html"
-          cmp -s okinawa-public/data/sunabe.json "$RUNNER_TEMP/okinawa-sunabe.json" || {
-            echo "::error::Published Sunabe JSON does not match this build exactly."
-            exit 1
-          }
-          echo "Okinawa top, Sunabe page, and Sunabe JSON verified."
+          for spot in sunabe maeda zanpa toguchi suicide ikei aha; do
+            curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+              "$base/spots/$spot/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-$spot.html"
+            curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+              "$base/data/$spot.json?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-$spot.json"
+            grep -Fq "$base/spots/$spot/" "$RUNNER_TEMP/okinawa-$spot.html"
+            cmp -s "okinawa-public/data/$spot.json" "$RUNNER_TEMP/okinawa-$spot.json" || {
+              echo "::error::Published $spot JSON does not match this build exactly."
+              exit 1
+            }
+          done
+          echo "Okinawa top, all 7 spot pages, and all 7 spot JSON files verified."

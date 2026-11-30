@@ -52,6 +52,8 @@ jobs:
           def remote(slug):
               return '/kanto/spots/'+slug+'/index.html'
           def get(slug,dest):
+              # Always use a fresh local destination; lftp may refuse existing files.
+              dest.unlink(missing_ok=True)
               ftp(['get '+quote(remote(slug))+' -o '+quote(str(dest))])
               return dest.read_bytes()
           def public(slug,phase):

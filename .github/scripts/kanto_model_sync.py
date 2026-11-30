@@ -298,24 +298,41 @@ def metadata(page):
     p.close()
     return p.fields
 
+SEO_REGIONS={'kugenuma':'湘南','yuigahama':'湘南','oarai-onuki':'茨城','kashima-hirai':'茨城','katakai':'千葉北','ichinomiya':'千葉北','taito':'千葉北','onjuku':'千葉南','kamogawa-maruki':'千葉南'}
+
+def seo_expected(rel):
+    if rel=='index.html':
+        return SEO_HOME_TITLE,'湘南・茨城・千葉の9地点を比較できる今日・明日のモデル波予想ランキング。各ポイントの波高・風・参考潮位・10日間予報と外部ライブカメラ案内（周辺・会員制を含む）。'
+    slug=rel.removeprefix('spots/').removesuffix('/index.html')
+    if slug not in SPOT_NAMES or rel!=f'spots/{slug}/index.html':
+        raise RuntimeError('Unexpected SEO path '+rel)
+    name=SPOT_NAMES[slug]
+    return name+TITLE_SUFFIX,name+'（'+SEO_REGIONS[slug]+'）の今日・明日の波情報、時間別・10日間の波予報。Open-Meteoのモデル波高・風向風速、参考潮位、外部ライブカメラ案内（周辺・会員制を含む）を掲載。'
+
 def sync_seo_metadata(rel,live,source):
+    expected_title,expected_desc=seo_expected(rel)
+    canonical=TARGET+rel.removesuffix('index.html')
     src=metadata(source)
+    dst=metadata(live)
+    for fields in (src,dst):
+        if 'canonical' not in fields or fields['canonical'][2]!=canonical or 'description' not in fields:
+            raise RuntimeError('Unexpected canonical/description '+rel)
     present=set(SEO_PROPERTIES)&set(src)
     if not present:
-        return live  # source predates the metadata release
-    if present!=set(SEO_PROPERTIES) or 'description' not in src or 'canonical' not in src:
+        allowed_titles={('<title>'+expected_title+'</title>').encode()}
+        if rel=='index.html':
+            allowed_titles.add('<title>関東サーファーKS｜今日・明日の波予想BEST9</title>'.encode())
+        if single_title(source)[2] not in allowed_titles:
+            raise RuntimeError('Unexpected legacy title '+rel)
+        return live  # source predates the metadata release; preserve newer live fields
+    if present!=set(SEO_PROPERTIES):
         raise RuntimeError('Incomplete source SEO metadata '+rel)
-    canonical=TARGET+rel.removesuffix('index.html')
-    expected_title=SEO_HOME_TITLE if rel=='index.html' else SPOT_NAMES[rel.split('/')[1]]+TITLE_SUFFIX
     if single_title(source)[2]!=('<title>'+expected_title+'</title>').encode():
         raise RuntimeError('Unexpected source SEO title '+rel)
-    expected={'og:type':'website','og:site_name':'関東サーファーKS','og:title':expected_title,
-              'og:description':src['description'][2],'og:url':canonical,'og:locale':'ja_JP','canonical':canonical}
-    if any(src[k][2]!=v for k,v in expected.items()) or '外部ライブカメラ案内（周辺・会員制を含む）' not in src['description'][2]:
+    expected={'description':expected_desc,'og:type':'website','og:site_name':'関東サーファーKS','og:title':expected_title,
+              'og:description':expected_desc,'og:url':canonical,'og:locale':'ja_JP','canonical':canonical}
+    if any(src[k][2]!=v for k,v in expected.items()):
         raise RuntimeError('Inconsistent source SEO metadata '+rel)
-    dst=metadata(live)
-    if 'canonical' not in dst or dst['canonical'][2]!=canonical or 'description' not in dst:
-        raise RuntimeError('Unexpected live canonical/description '+rel)
     decoded=live.decode('utf-8')
     a,b,_=single_title(live)
     start=len(live[:a].decode('utf-8')); end=len(live[:b].decode('utf-8'))
@@ -346,7 +363,7 @@ def metadata_self_test():
     rel='spots/kugenuma/index.html'
     url=TARGET+'spots/kugenuma/'
     title=SPOT_NAMES['kugenuma']+TITLE_SUFFIX
-    desc='外部ライブカメラ案内（周辺・会員制を含む）'
+    _,desc=seo_expected(rel)
     old=f'<html><head><title>{title}</title><meta name="description" content="old"><link rel="canonical" href="{url}"><script>const x=1;</script></head><body>日本語</body></html>'.encode()
     vals={'og:type':'website','og:site_name':'関東サーファーKS','og:title':title,'og:description':desc,'og:url':url,'og:locale':'ja_JP'}
     tags=''.join(f'<meta property="{k}" content="{v}">' for k,v in vals.items()).encode()
@@ -357,7 +374,16 @@ def metadata_self_test():
     assert b'<script>const x=1;</script>' in new
     assert new.split(b'</head>',1)[1]==old.split(b'</head>',1)[1]
     assert sync_seo_metadata(rel,new,old)==new
+    partial=old.replace(b'</head>',b'<meta property="og:title" content="old"></head>')
+    repaired=sync_seo_metadata(rel,partial,src)
+    assert sync_seo_metadata(rel,repaired,src)==repaired
+    assert metadata(repaired)['og:title'][2]==title
+    assert new.replace(b'<script>const x=1;</script>',b'')!=new
     for bad_live,bad_src in [(old,src.replace(b'og:url',b'og:unknown')),
+        (old,src.replace(desc.encode(),('誤った説明 '+desc).encode())),
+        (old,old.replace(url.encode(),b'https://wrong.example/')),
+        (old,old.replace(title.encode(),b'wrong title')),
+        (old,src.replace(b'</head>',b'<!-- <meta property="og:title" content="decoy"> --></head>').replace(b'<meta property="og:title"',b'<meta property="og:missing"',1)),
         (old,src.replace(url.encode(),b'https://wrong.example/')),
         (old.replace(b'content="old"',b'content="old"><meta name="description" content="duplicate"'),src),
         (old,src.replace(b'</head>',b'<meta property="og:title" content="duplicate"></head>'))]:

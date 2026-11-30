@@ -213,7 +213,7 @@ function initForecast(group) {
 
   async function refresh() {
     try {
-      const response = await fetch('../../data/' + group.dataset.spot + '.json', {cache: 'no-cache'});
+      const response = await fetch('../../data/' + group.dataset.spot + '.json?v=' + Date.now(), {cache: 'no-store'});
       if (!response.ok) throw new Error('Forecast unavailable');
       const result = await response.json();
       if (result.id === group.dataset.spot && Number.isFinite(Date.parse(result.retrieved)) && (!forecast || Date.parse(result.retrieved)>=Date.parse(forecast.retrieved))) forecast = result;

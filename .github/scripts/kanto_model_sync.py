@@ -4,6 +4,7 @@ No deletes. No LLM API calls. Restore backups if transfer/verification fails.
 """
 import datetime as dt
 import io
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -162,19 +163,76 @@ def verify_no_regression(source, previous):
 SPOT_NAMES = {'kugenuma':'鵠沼','yuigahama':'由比ヶ浜','oarai-onuki':'大洗・大貫','kashima-hirai':'鹿嶋・平井','katakai':'片貝','ichinomiya':'一宮','taito':'太東','onjuku':'御宿','kamogawa-maruki':'鴨川・マルキ'}
 assert len(SPOT_NAMES)==9 and set(SPOT_NAMES)==set(SLUGS)
 TITLE_SUFFIX = ' 波情報.予報.ライブカメラ.関東サーファーKS'
-HEAD = re.compile(rb'<head(?:\s[^>]*)?>.*?</head\s*>', re.S | re.I)
-TITLE = re.compile(rb'<title(?:\s[^>]*)?>[^<>]*</title\s*>', re.I)
+class TitleLocator(HTMLParser):
+    """Locate real head/title tags, ignoring HTML comments and script content."""
+    def __init__(self, page):
+        super().__init__(convert_charrefs=False)
+        self.page=page
+        self.lines=[0]+[m.end() for m in re.finditer('\n',page)]
+        self.head_starts=0
+        self.head_ends=0
+        self.in_head=False
+        self.title_starts=0
+        self.title_ends=0
+        self.open_title=None
+        self.span=None
+
+    def offset(self):
+        row,col=self.getpos()
+        return self.lines[row-1]+col
+
+    def handle_starttag(self,tag,attrs):
+        if self.open_title is not None:
+            raise RuntimeError('Unsupported markup inside title')
+        if tag=='head':
+            self.head_starts+=1
+            self.in_head=True
+        elif tag=='title':
+            self.title_starts+=1
+            if not self.in_head:
+                raise RuntimeError('Title not inside head')
+            self.open_title=self.offset()
+
+    def handle_endtag(self,tag):
+        if self.open_title is not None and tag!='title':
+            raise RuntimeError('Unsupported markup inside title')
+        if tag=='title':
+            self.title_ends+=1
+            if not self.in_head or self.open_title is None:
+                raise RuntimeError('Unexpected closing title')
+            end=self.offset()
+            closing=re.match(r'</title\s*>',self.page[end:],re.I)
+            if not closing:
+                raise RuntimeError('Unsupported closing title')
+            self.span=(self.open_title,end+closing.end())
+            self.open_title=None
+        elif tag=='head':
+            self.head_ends+=1
+            self.in_head=False
+
+    def handle_startendtag(self,tag,attrs):
+        if tag in ('head','title') or self.open_title is not None:
+            raise RuntimeError('Unsupported self-closing head/title')
+
+    def handle_comment(self,data):
+        if self.open_title is not None:
+            raise RuntimeError('Unsupported comment inside title')
 
 def single_title(page):
-    heads=list(HEAD.finditer(page))
-    if len(heads)!=1 or len(list(TITLE.finditer(page)))!=1:
+    decoded=page.decode('utf-8')
+    locator=TitleLocator(decoded)
+    locator.feed(decoded)
+    locator.close()
+    if (locator.head_starts,locator.head_ends,locator.title_starts,locator.title_ends)!=(1,1,1,1) or locator.span is None:
         raise RuntimeError('Missing or duplicate HTML head/title')
-    head=heads[0]
-    titles=list(TITLE.finditer(head.group()))
-    if len(titles)!=1:
-        raise RuntimeError('Title not inside head')
-    match=titles[0]
-    return head.start()+match.start(),head.start()+match.end(),match.group()
+    start,end=locator.span
+    actual=decoded[start:end]
+    if not re.fullmatch(r'<title(?:\s[^>]*)?>[^<>]*</title\s*>',actual,re.I):
+        raise RuntimeError('Unsupported title markup')
+    start_byte=len(decoded[:start].encode('utf-8'))
+    end_byte=len(decoded[:end].encode('utf-8'))
+    return start_byte,end_byte,page[start_byte:end_byte]
+
 
 def sync_spot_title(rel, live, source):
     if rel=='index.html':
@@ -204,7 +262,14 @@ def title_self_test():
     assert sync_spot_title('index.html',live,b'invalid')==live
     kugenuma=live.replace(b'<title>old</title>',('<title>'+SPOT_NAMES['kugenuma']+TITLE_SUFFIX+'</title>').encode('utf-8'))
     rel='spots/kugenuma/index.html'
+    commented=live.replace(b'<title>old</title>',b'<!-- <title>decoy</title> --><title>old</title>')
+    assert sync_spot_title(rel,commented,kugenuma)==commented.replace(b'<title>old</title>',single_title(kugenuma)[2])
+    source_with_comment=kugenuma.replace(b'</head>',b'<!-- <title>decoy</title> --></head>')
+    assert sync_spot_title(rel,live,source_with_comment)==kugenuma
     for path,old,src,error in [
+        (rel,live.replace(b'<title>old</title>',b'<!-- <title>decoy</title> --><title>real < value</title>'),kugenuma,'Unsupported title markup'),
+        (rel,live.replace(b'<title>old</title>',b'<!-- <title>decoy</title> -->'),kugenuma,'Missing or duplicate HTML head/title'),
+        (rel,live.replace(b'<head>',b'').replace(b'</head>',b''),kugenuma,'Title not inside head'),
         (rel,live,live,'Unexpected source spot title'),
         (rel,live.replace(b'</head>',b'<title>extra</title></head>'),kugenuma,'Missing or duplicate HTML head/title'),
         (rel,live.replace(b'</head>',b'<title data-x="1">extra</title></head>'),kugenuma,'Missing or duplicate HTML head/title'),

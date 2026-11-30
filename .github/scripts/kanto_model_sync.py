@@ -158,7 +158,63 @@ def verify_no_regression(source, previous):
             raise RuntimeError('Refusing older forecast for '+spot+
                                ': source '+new.isoformat()+' < live '+old.isoformat())
 
+# Owner-approved exact titles, confined to the nine canonical spot pages.
+SPOT_NAMES = dict(zip(SLUGS, ['鵠沼','由比ヶ浜','大洗・大貫','鹿嶋・平井','片貝','一宮','太東','御宿','鴨川・マルキ']))
+TITLE_SUFFIX = ' 波情報.予報.ライブカメラ.関東サーファーKS'
+HEAD = re.compile(rb'<head(?:\s[^>]*)?>.*?</head\s*>', re.S | re.I)
+TITLE = re.compile(rb'<title>[^<>]*</title>', re.I)
+
+def single_title(page):
+    heads=list(HEAD.finditer(page))
+    if len(heads)!=1 or len(list(TITLE.finditer(page)))!=1:
+        raise RuntimeError('Missing or duplicate HTML head/title')
+    head=heads[0]
+    titles=list(TITLE.finditer(head.group()))
+    if len(titles)!=1:
+        raise RuntimeError('Title not inside head')
+    match=titles[0]
+    return head.start()+match.start(),head.start()+match.end(),match.group()
+
+def sync_spot_title(rel, live, source):
+    if rel=='index.html':
+        return live
+    slug=rel.removeprefix('spots/').removesuffix('/index.html')
+    if slug not in SPOT_NAMES or rel!=f'spots/{slug}/index.html':
+        raise RuntimeError('Unexpected spot title path')
+    expected=('<title>'+SPOT_NAMES[slug]+TITLE_SUFFIX+'</title>').encode('utf-8')
+    _,_,source_title=single_title(source)
+    if source_title!=expected:
+        raise RuntimeError('Unexpected source spot title '+rel)
+    start,end,_=single_title(live)
+    updated=live[:start]+source_title+live[end:]
+    new_start,new_end,new_title=single_title(updated)
+    if new_title!=expected or updated[:new_start]+updated[new_end:]!=live[:start]+live[end:]:
+        raise RuntimeError('Unexpected change outside title '+rel)
+    return updated
+
+def title_self_test():
+    live=b'<html><head><title>old</title><meta name="description" content="keep"></head><body>keep</body></html>'
+    for slug,name in SPOT_NAMES.items():
+        rel=f'spots/{slug}/index.html'
+        expected=('<title>'+name+TITLE_SUFFIX+'</title>').encode('utf-8')
+        source=live.replace(b'<title>old</title>',expected)
+        assert sync_spot_title(rel,live,source)==source
+        assert sync_spot_title(rel,source,source)==source
+    assert sync_spot_title('index.html',live,b'invalid')==live
+    for rel,old,src in [
+        ('spots/kugenuma/index.html',live,live),
+        ('spots/kugenuma/index.html',live.replace(b'</head>',b'<title>extra</title></head>'),source),
+        ('spots/unknown/index.html',live,source),
+    ]:
+        try:
+            sync_spot_title(rel,old,src)
+        except RuntimeError:
+            continue
+        raise AssertionError('Unsafe title update accepted')
+    print('PASS: nine spot titles, idempotence, homepage preservation, invalid source/path/duplicate rejected')
+
 def self_test():
+    title_self_test()
     def fixture(value):
         return {f'data/{spot}.json':json.dumps({'spot':{'id':spot},'generated_at':value}).encode() for spot in IDS}
     old=fixture('2026-11-28T08:00:00Z')
@@ -229,6 +285,7 @@ def guarded_sync(source,tmp):
             raise RuntimeError('Required forecast markup lost '+rel)
         if rel=='index.html' and (b'data-forecast' in new or b'id="daily-forecast"' in new):
             raise RuntimeError('Home chart not removed')
+        new=sync_spot_title(rel,new,source[rel])
         (stage/rel).write_bytes(new)
     for rel in DATA:(stage/rel).write_bytes(source[rel])
     if len([p for p in stage.rglob('*') if p.is_file()])!=20:

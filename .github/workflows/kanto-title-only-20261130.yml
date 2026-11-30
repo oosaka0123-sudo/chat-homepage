@@ -1,0 +1,109 @@
+name: One-off Kanto nine title-only release
+on:
+  push:
+    branches: [ops/kanto-title-only-20261130]
+    paths: ['.github/workflows/kanto-title-only-20261130.yml']
+permissions:
+  contents: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout approved Kanto source
+        uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/kanto-surfer-ks
+          ref: abc7dd6a4b19b1a92a563522fc2bcea6e182ae0a
+          path: kanto-src
+          persist-credentials: false
+      - name: Install existing FTPS client
+        run: sudo apt-get update -qq && sudo apt-get install -y lftp
+      - name: Backup, verify title-only patch, publish and verify
+        shell: bash
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 - <<'PY'
+          import html, json, os, pathlib, re, subprocess, tempfile
+          source=pathlib.Path('kanto-src')
+          suffix=' 波情報.予報.ライブカメラ.関東サーファーKS'
+          old_suffix='の波予報｜関東サーファーKS'
+          assert ": $name . '"+suffix+"';" in (source/'scripts/build_pages_site.php').read_text(encoding='utf-8')
+          spots=json.loads((source/'config/representative-spots.json').read_text(encoding='utf-8'))['spots']
+          assert len(spots)==9 and len({s['slug'] for s in spots})==9
+          assert all(re.fullmatch(r'[a-z0-9-]+',s['slug']) for s in spots)
+          assert os.environ.get('FTP_USER') and os.environ.get('FTP_PASSWORD')
+          root=pathlib.Path(tempfile.mkdtemp(prefix='kanto-title-'))
+          for sub in ('backup','stage','check'):
+              (root/sub).mkdir()
+          def quote(v):
+              return '"'+v.replace('\\','\\\\').replace('"','\\"').replace('$','\\$')+'"'
+          def ftp(cmds):
+              settings=['set cmd:fail-exit true','set ftp:ssl-force true','set ftp:ssl-protect-data true','set ssl:verify-certificate true','set ftp:passive-mode true','set net:timeout 20','set net:max-retries 2','open -u '+quote(os.environ['FTP_USER'])+','+quote(os.environ['FTP_PASSWORD'])+' ftp.lolipop.jp']
+              p=subprocess.run(['lftp'],input='\n'.join(settings+cmds+['bye'])+'\n',text=True,capture_output=True,timeout=180)
+              if p.returncode: raise RuntimeError('FTPS operation failed: exit '+str(p.returncode))
+          def remote(slug):
+              return '/kanto/spots/'+slug+'/index.html'
+          def get(slug,dest):
+              ftp(['get '+quote(remote(slug))+' -o '+quote(str(dest))])
+              return dest.read_bytes()
+          def public(slug,phase):
+              url='https://kanto.rss7.net/spots/'+slug+'/?title_release='+os.environ['GITHUB_RUN_ID']+'-'+phase
+              return subprocess.check_output(['curl','-4','-fsSL','--retry','2','--max-time','25','-H','Cache-Control: no-cache',url])
+          pat=re.compile(rb'<title>([^<]*)</title>')
+          changed=[]
+          expected={}
+          # Save all nine existing FTPS files before any upload; compare public bytes.
+          for s in spots:
+              slug=s['slug']; name=s['display_name']
+              dest=root/'backup'/slug
+              before=get(slug,dest)
+              assert before==public(slug,'preflight'), 'HTTP/FTPS mismatch '+slug
+              assert len(pat.findall(before))==1, 'unexpected title count '+slug
+              old=html.escape(name+old_suffix).encode('utf-8')
+              new=html.escape(name+suffix).encode('utf-8')
+              assert pat.search(before).group(1) in (old,new), 'unexpected title '+slug
+              after=pat.sub(lambda m:b'<title>'+new+b'</title>',before)
+              assert pat.sub(b'<title></title>',before)==pat.sub(b'<title></title>',after)
+              assert b'id="forecast-title"' in after and b'id="daily-forecast"' in after
+              assert ('rel="canonical" href="https://kanto.rss7.net/spots/'+slug+'/"').encode() in after
+              (root/'stage'/slug).write_bytes(after)
+              expected[slug]=after
+              if after!=before: changed.append(slug)
+          print('PASS: all nine backups, HTTP matches FTPS, only title bytes differ; changed=',len(changed),flush=True)
+          attempted=[]
+          try:
+              for slug in changed:
+                  before=(root/'backup'/slug).read_bytes()
+                  assert get(slug,root/'check'/slug)==before and public(slug,'before')==before, 'concurrent edit '+slug
+                  attempted.append(slug)
+                  ftp(['put '+quote(str(root/'stage'/slug))+' -o '+quote(remote(slug))])
+              for s in spots:
+                  slug=s['slug']
+                  assert get(slug,root/'check'/slug)==expected[slug], 'FTPS mismatch '+slug
+                  assert public(slug,'verify')==expected[slug], 'HTTP mismatch '+slug
+                  print('PASS HTTP and FTPS title-only bytes:',slug,flush=True)
+              print('PASS: all 9 production pages; no other files uploaded',flush=True)
+          except Exception:
+              for slug in reversed(attempted):
+                  try:
+                      current=get(slug,root/'check'/slug)
+                      before=(root/'backup'/slug).read_bytes()
+                      if current==before: continue
+                      if current!=expected[slug]:
+                          print('CRITICAL: unexpected concurrent or partial file; manual inspection required:',slug,flush=True)
+                          continue
+                      ftp(['put '+quote(str(root/'backup'/slug))+' -o '+quote(remote(slug))])
+                      assert public(slug,'rollback')==before
+                      print('ROLLBACK verified:',slug,flush=True)
+                  except Exception:
+                      print('CRITICAL: rollback not verified:',slug,flush=True)
+              raise
+          PY

@@ -159,10 +159,11 @@ def verify_no_regression(source, previous):
                                ': source '+new.isoformat()+' < live '+old.isoformat())
 
 # Owner-approved exact titles, confined to the nine canonical spot pages.
-SPOT_NAMES = dict(zip(SLUGS, ['鵠沼','由比ヶ浜','大洗・大貫','鹿嶋・平井','片貝','一宮','太東','御宿','鴨川・マルキ']))
+SPOT_NAMES = {'kugenuma':'鵠沼','yuigahama':'由比ヶ浜','oarai-onuki':'大洗・大貫','kashima-hirai':'鹿嶋・平井','katakai':'片貝','ichinomiya':'一宮','taito':'太東','onjuku':'御宿','kamogawa-maruki':'鴨川・マルキ'}
+assert len(SPOT_NAMES)==9 and set(SPOT_NAMES)==set(SLUGS)
 TITLE_SUFFIX = ' 波情報.予報.ライブカメラ.関東サーファーKS'
 HEAD = re.compile(rb'<head(?:\s[^>]*)?>.*?</head\s*>', re.S | re.I)
-TITLE = re.compile(rb'<title>[^<>]*</title>', re.I)
+TITLE = re.compile(rb'<title(?:\s[^>]*)?>[^<>]*</title\s*>', re.I)
 
 def single_title(page):
     heads=list(HEAD.finditer(page))
@@ -201,14 +202,20 @@ def title_self_test():
         assert sync_spot_title(rel,live,source)==source
         assert sync_spot_title(rel,source,source)==source
     assert sync_spot_title('index.html',live,b'invalid')==live
-    for rel,old,src in [
-        ('spots/kugenuma/index.html',live,live),
-        ('spots/kugenuma/index.html',live.replace(b'</head>',b'<title>extra</title></head>'),source),
-        ('spots/unknown/index.html',live,source),
+    kugenuma=live.replace(b'<title>old</title>',('<title>'+SPOT_NAMES['kugenuma']+TITLE_SUFFIX+'</title>').encode('utf-8'))
+    rel='spots/kugenuma/index.html'
+    for path,old,src,error in [
+        (rel,live,live,'Unexpected source spot title'),
+        (rel,live.replace(b'</head>',b'<title>extra</title></head>'),kugenuma,'Missing or duplicate HTML head/title'),
+        (rel,live.replace(b'</head>',b'<title data-x="1">extra</title></head>'),kugenuma,'Missing or duplicate HTML head/title'),
+        (rel,live.replace(b'<title>old</title>',b''),kugenuma,'Missing or duplicate HTML head/title'),
+        (rel,live,kugenuma.replace(b'</head>',b'<title>extra</title></head>'),'Missing or duplicate HTML head/title'),
+        ('spots/unknown/index.html',live,kugenuma,'Unexpected spot title path'),
     ]:
         try:
-            sync_spot_title(rel,old,src)
-        except RuntimeError:
+            sync_spot_title(path,old,src)
+        except RuntimeError as exc:
+            assert error in str(exc), str(exc)
             continue
         raise AssertionError('Unsafe title update accepted')
     print('PASS: nine spot titles, idempotence, homepage preservation, invalid source/path/duplicate rejected')

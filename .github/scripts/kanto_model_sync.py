@@ -464,22 +464,10 @@ def guarded_sync(source,tmp):
         old=(backup/rel).read_bytes()
         preserved=old
         if rel=='index.html':
-            # One-time removal of legacy Kugenuma chart + ten-day block from homepage.
-            # The old page contains no other content between forecast-title and </main>.
-            begin=b'<section class="forecast-section" aria-labelledby="forecast-title">'
-            if begin in old:
-                if old.count(begin)!=1:raise RuntimeError('Duplicate homepage chart anchor')
-                start=old.index(begin)
-                end=old.find(b'</main>',start)
-                if end<0:raise RuntimeError('Homepage closing main anchor missing')
-                removed=old[start:end]
-                if not all(tag in removed for tag in [b'id="daily-forecast"',b'data-forecast',b'id="forecast-title"']):
-                    raise RuntimeError('Unexpected legacy section: not safe to delete')
-                if b'KS-RESEARCH:' in removed or b'KS-MODEL:' in removed or b'<footer' in removed:
-                    raise RuntimeError('Other homepage content inside old chart range; refusing removal')
-                preserved=old[:start]+old[end:]
+            # Legacy chart removal is already complete in production; never delete
+            # an unbounded section of an unexpected homepage during periodic sync.
             if any(x in preserved for x in [b'data-forecast',b'id="daily-forecast"',b'id="forecast-title"']):
-                raise RuntimeError('Unexpected extra homepage chart markup')
+                raise RuntimeError('Unexpected legacy homepage chart; refusing automatic removal')
         new_model=marker_pattern(id).search(source[rel]).group()
         pat=marker_pattern(id)
         current=list(pat.finditer(preserved))
@@ -524,8 +512,22 @@ def guarded_sync(source,tmp):
     except Exception:
         if attempted:
             try:
-                ftp([f'put "{backup/rel}" -o "/kanto/{rel}"' for rel in changed])
-                print('ROLLBACK: restored all affected HTML/JSON from pre-transfer backup',file=sys.stderr)
+                # The two automated Kanto publishers share the same workflow lock.
+                # Do not blindly overwrite bytes from an unexpected external writer.
+                restore=[]
+                for rel in changed:
+                    current=live_fetch(rel,'rollback-check')
+                    if current==(backup/rel).read_bytes():
+                        continue
+                    if current!=(stage/rel).read_bytes():
+                        raise RuntimeError('Unexpected live bytes during rollback '+rel)
+                    restore.append(rel)
+                if restore:
+                    ftp([f'put "{backup/rel}" -o "/kanto/{rel}"' for rel in restore])
+                for rel in changed:
+                    if live_fetch(rel,'rollback-verify')!=(backup/rel).read_bytes():
+                        raise RuntimeError('Rollback byte verification failed '+rel)
+                print('ROLLBACK: verified affected HTML/JSON restored to pre-transfer backup',file=sys.stderr)
             except Exception:
                 print('CRITICAL: rollback FAILED; inspect public Kanto site immediately',file=sys.stderr)
         raise

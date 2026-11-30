@@ -1,0 +1,85 @@
+name: Kanto nine-guide guarded manual release
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/scripts/kanto_guide_release.py'
+      - '.github/scripts/test_kanto_guide_release.py'
+      - '.github/workflows/kanto-guide-release.yml'
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: 'Verified Kanto Pages run ID'
+        required: true
+        type: string
+      source_sha:
+        description: 'Exact approved Kanto source commit SHA'
+        required: true
+        type: string
+      styles_sha:
+        description: 'SHA256 of browser-tested live styles.css'
+        required: true
+        type: string
+      app_sha:
+        description: 'SHA256 of browser-tested live app.js'
+        required: true
+        type: string
+      publish:
+        description: 'Allow production writes (false = read-only rehearsal)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline release tests
+        run: python3 .github/scripts/test_kanto_guide_release.py
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: kanto-best9-lolipop-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source, back up and optionally publish exactly 19 guide paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          STYLES_SHA: ${{ inputs.styles_sha }}
+          APP_SHA: ${{ inputs.app_sha }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          set +x
+          args=(--run-id "$SOURCE_RUN" --sha "$SOURCE_SHA" --styles-sha "$STYLES_SHA" --app-sha "$APP_SHA" --out "$RUNNER_TEMP/kanto-guide-release")
+          if [ "$PUBLISH" = true ]; then args+=(--publish); fi
+          python3 .github/scripts/kanto_guide_release.py "${args[@]}"
+      - name: Preserve public backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-guide-public-backup-and-manifest
+          path: |
+            ${{ runner.temp }}/kanto-guide-release/backup/
+            ${{ runner.temp }}/kanto-guide-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

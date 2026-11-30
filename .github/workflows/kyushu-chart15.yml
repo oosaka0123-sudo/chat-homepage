@@ -1,0 +1,34 @@
+name: Kyushu chart15 pinned asset publication
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-chart15/**', '.github/workflows/kyushu-chart15.yml']
+  push:
+    branches: [main]
+    paths: ['ops/kyushu-chart15/**', '.github/workflows/kyushu-chart15.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kyushu-lolipop-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate pinned public asset
+        run: |
+          set -euo pipefail
+          node --check ops/kyushu-chart15/app.js
+          python3 -E ops/kyushu-chart15/publish.py --check-only
+      - name: Publish and verify only /kyushu/assets/app.js
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: python3 -E ops/kyushu-chart15/publish.py

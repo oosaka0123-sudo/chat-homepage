@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths: ['ops/kyushu-hourly/**', '.github/workflows/kyushu-hourly.yml']
   schedule:
-    - cron: '2 * * * *'
+    - cron: '2,22,42 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,13 +27,38 @@ jobs:
           set -euo pipefail
           test "$(git hash-object ops/kyushu-hourly/refresh.py)" = 1170014c4af9c325dec420941e5bc2619cf8154a
           python3 -E ops/kyushu-hourly/refresh.py test
+          python3 -E ops/kyushu-hourly/freshness.py test
+      - name: Check all 13 public forecasts before scheduled refresh
+        id: freshness
+        run: |
+          set -euo pipefail
+          due=true
+          if [ "${{ github.event_name }}" = schedule ]; then
+            due=$(python3 -E ops/kyushu-hourly/freshness.py check)
+          fi
+          case "$due" in true|false) ;; *) exit 1 ;; esac
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+          if [ "$due" = false ]; then echo 'All 13 forecasts are current and less than 45 minutes old; no publication needed.'; fi
       - name: Fetch and validate actual current JST forecast batch
-        run: python3 -E ops/kyushu-hourly/refresh.py prepare "$RUNNER_TEMP/kyushu-hourly"
+        if: steps.freshness.outputs.due == 'true'
+        id: prepare
+        run: |
+          set -euo pipefail
+          # Retry only the read-only fetch, in a separate directory; never retry publication.
+          for attempt in 1 2; do
+            folder="$RUNNER_TEMP/kyushu-hourly-$attempt"
+            if python3 -E ops/kyushu-hourly/refresh.py prepare "$folder"; then
+              echo "folder=$folder" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$attempt" = 1 ]; then sleep 15; fi
+          done
+          exit 1
       - name: Update 13 Kyushu JSON files only
         if: >-
-          github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+          github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.freshness.outputs.due == 'true'
         env:
           KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
           CONFIRM_KYUSHU: kyushu.rss7.net
-        run: python3 -E ops/kyushu-hourly/refresh.py publish "$RUNNER_TEMP/kyushu-hourly"
+        run: python3 -E ops/kyushu-hourly/refresh.py publish "${{ steps.prepare.outputs.folder }}"

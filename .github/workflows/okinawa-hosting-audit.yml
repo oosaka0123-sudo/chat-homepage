@@ -1,0 +1,42 @@
+name: Okinawa scoped hosting audit
+on:
+  push:
+    branches: [audit/okinawa-hosting-20261130]
+    paths: ['.github/workflows/okinawa-hosting-audit.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect only Okinawa using the existing deployment connection
+        env:
+          USER: ${{ secrets.CHAT_FTP_USER }}
+          PASS: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib,ssl,os,io,re
+          try:
+              with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20) as f:
+                  f.connect('ftp.lolipop.jp',21)
+                  f.login(os.environ['USER'].strip(),os.environ['PASS'])
+                  f.prot_p()
+                  f.cwd('/okinawa')
+                  print('Scoped FTPS connected')
+                  for name in ['.htaccess','404.html']:
+                      b=io.BytesIO()
+                      try: f.retrbinary('RETR '+name,b.write)
+                      except ftplib.error_perm as e:
+                          print(name,'FTP status',str(e)[:3]);continue
+                      print(name,'bytes',len(b.getvalue()))
+                      if name=='.htaccess':
+                          for line in b.getvalue().decode('utf-8','replace').splitlines():
+                              s=line.strip()
+                              if not s or s.startswith('#'): continue
+                              print('directive:',s.split()[0], '404-reference' if re.search('404',s) else '', 'https-reference' if re.search('https',s,re.I) else '')
+                              if re.fullmatch(r'ErrorDocument\s+404\s+[/A-Za-z0-9_.-]+',s,re.I): print(s)
+          except Exception as e:
+              print('FTPS audit failed:',type(e).__name__,str(e)[:3] if isinstance(e,ftplib.Error) else '')
+              raise SystemExit(1)
+          PY

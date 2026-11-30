@@ -1,0 +1,91 @@
+name: Okinawa scoped hosting repair
+on:
+  push:
+    branches: [audit/okinawa-hosting-20261130]
+    paths: ['.github/workflows/okinawa-hosting-repair.yml']
+permissions:
+  contents: read
+concurrency:
+  group: okinawa-hosting-repair
+  cancel-in-progress: false
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Add missing Okinawa-only rules with rollback
+        env:
+          USER: ${{ secrets.CHAT_FTP_USER }}
+          PASS: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib, ssl, os, io, re, urllib.request as u, urllib.error as e, concurrent.futures as cf, time, xml.etree.ElementTree as ET
+          base='https://okinawa.rss7.net'
+          rules=b'# Okinawa KS: scoped HTTPS and missing-page handling\nRewriteEngine On\nRewriteCond %{HTTP_HOST} ^okinawa\\.rss7\\.net$ [NC]\nRewriteCond %{HTTPS} !=on\nRewriteRule ^ https://okinawa.rss7.net%{REQUEST_URI} [R=301,L,NE]\nErrorDocument 404 /404.html\n'
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self,*a,**k): return None
+          op=u.build_opener(NoRedirect())
+          def check(url):
+              req=u.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'KS-hosting-verification/1.0'})
+              try:
+                  with op.open(req,timeout=12) as r: return r.status,r.headers.get('Location',''),r.read()
+              except e.HTTPError as x: return x.code,x.headers.get('Location',''),x.read()
+          stamp=str(int(time.time()))
+          def fresh(url): return url+('?audit='+stamp)
+          s,_,xml=check(fresh(base+'/sitemap.xml'))
+          assert s==200
+          urls=[x.text for x in ET.fromstring(xml).findall('.//{*}loc')]
+          assert len(urls)==16 and all(x.startswith(base+'/') for x in urls)
+          def pages():
+              with cf.ThreadPoolExecutor(max_workers=8) as p:
+                  result=list(p.map(lambda x:check(fresh(x))[0],urls))
+              return result==[200]*len(urls)
+          assert pages(), 'Preflight sitemap pages failed'
+          def connect():
+              f=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=20)
+              f.connect('ftp.lolipop.jp',21)
+              f.login(os.environ['USER'].strip(),os.environ['PASS'])
+              f.prot_p()
+              f.cwd('/okinawa')
+              return f
+          def read(f,name):
+              b=io.BytesIO();f.retrbinary('RETR '+name,b.write);return b.getvalue()
+          def verify():
+              s,loc,_=check(fresh('http://okinawa.rss7.net/'))
+              missing=[check(fresh(base+p))[0] for p in ['/__ks_hosting_missing_'+stamp+'/', '/__ks_hosting_missing_'+stamp+'.html']]
+              ok=pages() and check(fresh(base+'/robots.txt'))[0]==200 and check(fresh(base+'/sitemap.xml'))[0]==200
+              print('HTTP redirect',s,'missing statuses',missing,'all pages',ok)
+              return s in (301,308) and loc.startswith(base+'/') and missing==[404,404] and ok
+          with connect() as f:
+              listing=[]
+              f.retrlines('LIST -a',listing.append)
+              assert any(re.search(r'\s404\.html$',x) for x in listing), 'Cannot verify directory listing'
+              assert not any(re.search(r'\s\.htaccess$',x) for x in listing), 'Existing .htaccess; refuse to replace'
+              try:
+                  read(f,'.htaccess')
+              except ftplib.error_perm as x:
+                  assert str(x).startswith('550'), 'Unexpected FTP status'
+              else: raise RuntimeError('Existing .htaccess; refuse to replace')
+              assert b'noindex' in read(f,'404.html').lower(), 'Unexpected 404 document'
+              tmp='.ks-hosting-repair-'+stamp+'.tmp'
+              created=False
+              try:
+                  f.storbinary('STOR '+tmp,io.BytesIO(rules))
+                  assert read(f,tmp)==rules
+                  f.rename(tmp,'.htaccess')
+                  created=True
+                  assert read(f,'.htaccess')==rules
+                  time.sleep(2)
+                  if not verify(): raise RuntimeError('Post-change HTTP verification failed')
+                  print('SUCCESS: only /okinawa/.htaccess added and verified')
+              except Exception:
+                  if created:
+                      with connect() as rollback:
+                          assert read(rollback,'.htaccess')==rules, 'Concurrent change: automatic deletion refused'
+                          rollback.delete('.htaccess')
+                          print('ROLLBACK: removed only newly added file')
+                  else:
+                      try: f.delete(tmp)
+                      except ftplib.error_perm: pass
+                  raise
+          PY

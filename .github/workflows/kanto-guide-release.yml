@@ -24,6 +24,14 @@ on:
         description: 'SHA256 of browser-tested live app.js'
         required: true
         type: string
+      previous_run:
+        description: 'Previous successful deployed main Pages run (for guide updates)'
+        required: false
+        type: string
+      previous_sha:
+        description: 'Exact previous deployed main SHA (for guide updates)'
+        required: false
+        type: string
       publish:
         description: 'Allow production writes (false = read-only rehearsal)'
         required: true
@@ -67,10 +75,13 @@ jobs:
           STYLES_SHA: ${{ inputs.styles_sha }}
           APP_SHA: ${{ inputs.app_sha }}
           PUBLISH: ${{ inputs.publish }}
+          PREVIOUS_RUN: ${{ inputs.previous_run }}
+          PREVIOUS_SHA: ${{ inputs.previous_sha }}
         run: |
           set -euo pipefail
           set +x
           args=(--run-id "$SOURCE_RUN" --sha "$SOURCE_SHA" --styles-sha "$STYLES_SHA" --app-sha "$APP_SHA" --out "$RUNNER_TEMP/kanto-guide-release")
+          if [ -n "$PREVIOUS_RUN" ] || [ -n "$PREVIOUS_SHA" ]; then args+=(--previous-run "$PREVIOUS_RUN" --previous-sha "$PREVIOUS_SHA"); fi
           if [ "$PUBLISH" = true ]; then args+=(--publish); fi
           python3 .github/scripts/kanto_guide_release.py "${args[@]}"
       - name: Preserve public backup and release manifest

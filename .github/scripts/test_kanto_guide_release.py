@@ -59,6 +59,39 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(set(r.urls(stage["sitemap.xml"])), r.ORIGINAL_URLS | r.GUIDE_URLS)
         self.assertEqual(r.urls(stage["sitemap.xml"])[:13], r.urls(self.before["sitemap.xml"]))
         self.assertEqual(r.plan(self.source, stage), stage)
+    def test_update_only_exact_previous_guide_bytes(self):
+        old = r.plan(self.source, self.before)
+        changed = dict(self.source)
+        for path in r.GUIDES:
+            changed[path] += b"<!-- updated -->"
+        stage = r.plan(changed, old, self.source)
+        self.assertEqual([p for p in r.FILES if stage[p] != old[p]], list(r.GUIDES))
+        self.assertEqual(r.plan(changed, stage, self.source), stage)
+        wrong = dict(old)
+        wrong[r.GUIDES[0]] += b"unexpected"
+        with self.assertRaises(RuntimeError):
+            r.plan(changed, wrong, self.source)
+        wrong = dict(old)
+        wrong[r.GUIDES[0]] = None
+        with self.assertRaises(RuntimeError):
+            r.plan(changed, wrong, self.source)
+        wrong = dict(old)
+        wrong[r.SPOTS[0]] = self.before[r.SPOTS[0]]
+        with self.assertRaises(RuntimeError):
+            r.plan(changed, wrong, self.source)
+
+    def test_update_failure_restores_old_guides(self):
+        old = r.plan(self.source, self.before)
+        changed = dict(self.source)
+        for path in r.GUIDES:
+            changed[path] += b"<!-- updated -->"
+        stage = r.plan(changed, old, self.source)
+        store = Memory(old)
+        store.fail = r.GUIDES[4]
+        with self.assertRaises(IOError):
+            r.transaction(store.factory, store.read, old, stage, lambda: None)
+        self.assertEqual(store.files, old)
+
     def test_conflict_and_bad_source_fail_closed(self):
         self.before[r.GUIDES[0]] = b"different"
         with self.assertRaises(RuntimeError):

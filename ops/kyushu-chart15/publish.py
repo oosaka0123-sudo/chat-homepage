@@ -16,8 +16,8 @@ HOST = "ftp.lolipop.jp"
 FOLDER = "/kyushu/assets"
 FILE = "app.js"
 URL = "https://kyushu.rss7.net/assets/app.js"
-OLD_BLOB = "f1b705e61f242f4b07a22a2e23f3cd2b4776345d"
-NEW_BLOB = "16013f92222d6a8f922f6f0c8bcd9fee629d9324"
+OLD_BLOB = "16013f92222d6a8f922f6f0c8bcd9fee629d9324"
+NEW_BLOB = "371d164502d85fbff1510d78f79425f5c5a913a1"
 
 def blob_id(raw):
     return hashlib.sha1(("blob %d\0" % len(raw)).encode() + raw).hexdigest()

@@ -512,18 +512,10 @@ def guarded_sync(source,tmp):
     except Exception:
         if attempted:
             try:
-                # The two automated Kanto publishers share the same workflow lock.
-                # Do not blindly overwrite bytes from an unexpected external writer.
-                restore=[]
-                for rel in changed:
-                    current=live_fetch(rel,'rollback-check')
-                    if current==(backup/rel).read_bytes():
-                        continue
-                    if current!=(stage/rel).read_bytes():
-                        raise RuntimeError('Unexpected live bytes during rollback '+rel)
-                    restore.append(rel)
-                if restore:
-                    ftp([f'put "{backup/rel}" -o "/kanto/{rel}"' for rel in restore])
+                # The scheduled and manual Kanto Actions publishers share one lock.
+                # External/manual FTP writers must not run concurrently. A partial
+                # transfer must still be restored from the complete pre-write backup.
+                ftp([f'put "{backup/rel}" -o "/kanto/{rel}"' for rel in changed])
                 for rel in changed:
                     if live_fetch(rel,'rollback-verify')!=(backup/rel).read_bytes():
                         raise RuntimeError('Rollback byte verification failed '+rel)

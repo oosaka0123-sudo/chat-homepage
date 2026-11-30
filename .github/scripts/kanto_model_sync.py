@@ -177,7 +177,7 @@ class TitleLocator(HTMLParser):
         self.open_title=None
         self.span=None
 
-    def offset(self):
+    def absolute_offset(self):
         row,col=self.getpos()
         return self.lines[row-1]+col
 
@@ -191,7 +191,7 @@ class TitleLocator(HTMLParser):
             self.title_starts+=1
             if not self.in_head:
                 raise RuntimeError('Title not inside head')
-            self.open_title=self.offset()
+            self.open_title=self.absolute_offset()
 
     def handle_endtag(self,tag):
         if self.open_title is not None and tag!='title':
@@ -200,7 +200,7 @@ class TitleLocator(HTMLParser):
             self.title_ends+=1
             if not self.in_head or self.open_title is None:
                 raise RuntimeError('Unexpected closing title')
-            end=self.offset()
+            end=self.absolute_offset()
             closing=re.match(r'</title\s*>',self.page[end:],re.I)
             if not closing:
                 raise RuntimeError('Unsupported closing title')

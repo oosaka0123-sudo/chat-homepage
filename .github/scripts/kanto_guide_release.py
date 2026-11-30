@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Initial Kanto guide release. Manual only; dry run by default.
 The same Actions concurrency lock as existing Kanto publishers is mandatory.
-Never replace forecast data, shared assets, or pre-existing different guides.
+Never replace forecast data or shared assets; updates require exact prior guide bytes.
 """
 import argparse
 import ftplib
@@ -87,8 +87,10 @@ def patch_sitemap(live, source):
          "Sitemap preservation failed")
     return out
 
-def plan(source, before):
+def plan(source, before, previous=None):
     need(set(source) == set(before) == set(FILES), "Release allowlist mismatch")
+    if previous is not None:
+        need(set(previous) == set(FILES), "Prior artifact allowlist mismatch")
     stage = {}
     for slug, guide, spot in zip(SLUGS, GUIDES, SPOTS):
         page = source[guide]
@@ -97,12 +99,16 @@ def plan(source, before):
              b'content="index,follow"' in page and b'ks-guide-emergency' in page and
              f'href="../../spots/{slug}/"'.encode() in page,
              "Invalid reviewed guide: " + slug)
-        need(before[guide] in (None, page), "Existing different guide: " + slug)
+        allowed = (None, page) if previous is None else (previous[guide], page)
+        need(before[guide] in allowed, "Existing different guide: " + slug)
         stage[guide] = page
         need(before[spot] is not None, "Missing existing spot")
         stage[spot] = patch_spot(before[spot], source[spot], slug)
     need(before["sitemap.xml"] is not None, "Missing existing sitemap")
     stage["sitemap.xml"] = patch_sitemap(before["sitemap.xml"], source["sitemap.xml"])
+    if previous is not None:
+        need(all(stage[rel] == before[rel] for rel in SPOTS + ("sitemap.xml",)),
+             "Update mode may modify guide pages only")
     return stage
 
 def public(rel):
@@ -255,14 +261,16 @@ def transaction(store_factory, fetch, before, stage, gate):
                 print("CRITICAL: rollback could not be verified; inspect production", file=sys.stderr)
         raise
 
-def source_for(run_id, expected_sha, publish):
+def source_for(run_id, expected_sha, publish, historical=False):
     need(re.fullmatch(r"[1-9][0-9]{5,19}", run_id), "Invalid run ID")
     need(re.fullmatch(r"[0-9a-f]{40}", expected_sha), "Invalid expected SHA")
     r = model.api("actions/runs/" + run_id)
     need(r["head_sha"] == expected_sha and r["conclusion"] == "success" and
          r["status"] == "completed" and r["path"].split("@")[0] == ".github/workflows/deploy-pages.yml",
          "Not an exact successful Kanto Pages run")
-    if publish:
+    if historical:
+        need(r['head_branch'] == 'main' and r['event'] != 'pull_request', 'Prior run must be a successful main build')
+    elif publish:
         need(r["head_branch"] == "main" and r["event"] != "pull_request" and
              model.api("commits/main")["sha"] == expected_sha, "Publish requires current exact main")
     elif r["event"] == "pull_request":
@@ -299,6 +307,8 @@ def main():
     p.add_argument("--app-sha", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--publish", action="store_true")
+    p.add_argument("--previous-run", default="")
+    p.add_argument("--previous-sha", default="")
     args = p.parse_args()
     need(model.TOKEN and model.FTP_USER and model.FTP_PASSWORD, "Existing credentials unavailable")
     source = source_for(args.run_id, args.sha, args.publish)
@@ -306,7 +316,9 @@ def main():
     check_assets(assets)
     with Store() as store:
         before = snapshot(store)
-    stage = plan(source, before)
+    need(bool(args.previous_run) == bool(args.previous_sha), "Both prior run and SHA required")
+    previous = source_for(args.previous_run, args.previous_sha, False, historical=True) if args.previous_run else None
+    stage = plan(source, before, previous)
     record(Path(args.out), before, stage)
     print("PASS: 19-path allowlist, source, live/FTPS snapshot and browser-tested asset hashes")
     if not args.publish:

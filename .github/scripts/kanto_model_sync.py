@@ -251,6 +251,121 @@ def sync_spot_title(rel, live, source):
         raise RuntimeError('Unexpected change outside title '+rel)
     return updated
 
+# Sync only explicitly allowed SEO head fields; keep scripts, robots, canonical and
+# all other page bytes intact. Older source artifacts without OGP remain supported.
+SEO_PROPERTIES=('og:type','og:site_name','og:title','og:description','og:url','og:locale')
+SEO_HOME_TITLE='関東の波情報・予報 BEST9｜関東サーファーKS'
+
+class MetadataLocator(TitleLocator):
+    def __init__(self,page):
+        super().__init__(page)
+        self.fields={}
+
+    def handle_starttag(self,tag,attrs):
+        super().handle_starttag(tag,attrs)
+        a=dict(attrs)
+        key=None
+        if tag=='meta':
+            if (a.get('name') or '').lower()=='description':
+                key='description'
+            if (a.get('property') or '').lower() in SEO_PROPERTIES:
+                if key: raise RuntimeError('Ambiguous SEO meta')
+                key=a['property'].lower()
+            value=a.get('content')
+        elif tag=='link' and 'canonical' in (a.get('rel') or '').lower().split():
+            key='canonical'
+            value=a.get('href')
+        if not key: return
+        if not self.in_head or key in self.fields or len(attrs)!=len(a) or not isinstance(value,str) or not value.strip():
+            raise RuntimeError('Invalid or duplicate SEO field '+key)
+        start=self.absolute_offset()
+        raw=self.get_starttag_text()
+        if tag=='meta' and set(a)!=({'name','content'} if key=='description' else {'property','content'}):
+            raise RuntimeError('Unexpected SEO attributes '+key)
+        self.fields[key]=(start,start+len(raw),value,raw)
+
+    def handle_startendtag(self,tag,attrs):
+        if tag in ('meta','link'):
+            self.handle_starttag(tag,attrs)
+        else:
+            super().handle_startendtag(tag,attrs)
+
+def metadata(page):
+    single_title(page)
+    decoded=page.decode('utf-8')
+    p=MetadataLocator(decoded)
+    p.feed(decoded)
+    p.close()
+    return p.fields
+
+def sync_seo_metadata(rel,live,source):
+    src=metadata(source)
+    present=set(SEO_PROPERTIES)&set(src)
+    if not present:
+        return live  # source predates the metadata release
+    if present!=set(SEO_PROPERTIES) or 'description' not in src or 'canonical' not in src:
+        raise RuntimeError('Incomplete source SEO metadata '+rel)
+    canonical=TARGET+rel.removesuffix('index.html')
+    expected_title=SEO_HOME_TITLE if rel=='index.html' else SPOT_NAMES[rel.split('/')[1]]+TITLE_SUFFIX
+    if single_title(source)[2]!=('<title>'+expected_title+'</title>').encode():
+        raise RuntimeError('Unexpected source SEO title '+rel)
+    expected={'og:type':'website','og:site_name':'関東サーファーKS','og:title':expected_title,
+              'og:description':src['description'][2],'og:url':canonical,'og:locale':'ja_JP','canonical':canonical}
+    if any(src[k][2]!=v for k,v in expected.items()) or '外部ライブカメラ案内（周辺・会員制を含む）' not in src['description'][2]:
+        raise RuntimeError('Inconsistent source SEO metadata '+rel)
+    dst=metadata(live)
+    if 'canonical' not in dst or dst['canonical'][2]!=canonical or 'description' not in dst:
+        raise RuntimeError('Unexpected live canonical/description '+rel)
+    decoded=live.decode('utf-8')
+    a,b,_=single_title(live)
+    start=len(live[:a].decode('utf-8')); end=len(live[:b].decode('utf-8'))
+    edits=[(start,end,'<title>'+expected_title+'</title>')]
+    missing=[]
+    for k in ('description',)+SEO_PROPERTIES:
+        if k in dst:
+            a,b,_,_=dst[k]
+            edits.append((a,b,src[k][3]))
+        else:
+            missing.append(src[k][3])
+    if missing:
+        a,b,raw=edits[0]
+        edits[0]=(a,b,raw+'\n  '+'\n  '.join(missing))
+    last=len(decoded)
+    for a,b,raw in sorted(edits,reverse=True):
+        if not 0<=a<b<=last:
+            raise RuntimeError('Overlapping SEO edits '+rel)
+        decoded=decoded[:a]+raw+decoded[b:]
+        last=a
+    result=decoded.encode('utf-8')
+    actual=metadata(result)
+    if any(actual.get(k,(None,None,None))[2]!=src[k][2] for k in ('description','canonical')+SEO_PROPERTIES) or single_title(result)[2]!=single_title(source)[2]:
+        raise RuntimeError('SEO verification failed '+rel)
+    return result
+
+def metadata_self_test():
+    rel='spots/kugenuma/index.html'
+    url=TARGET+'spots/kugenuma/'
+    title=SPOT_NAMES['kugenuma']+TITLE_SUFFIX
+    desc='外部ライブカメラ案内（周辺・会員制を含む）'
+    old=f'<html><head><title>{title}</title><meta name="description" content="old"><link rel="canonical" href="{url}"><script>const x=1;</script></head><body>日本語</body></html>'.encode()
+    vals={'og:type':'website','og:site_name':'関東サーファーKS','og:title':title,'og:description':desc,'og:url':url,'og:locale':'ja_JP'}
+    tags=''.join(f'<meta property="{k}" content="{v}">' for k,v in vals.items()).encode()
+    src=old.replace(b'content="old"',('content="'+desc+'"').encode()).replace(b'</head>',tags+b'</head>')
+    assert sync_seo_metadata(rel,old,old)==old
+    new=sync_seo_metadata(rel,old,src)
+    assert sync_seo_metadata(rel,new,src)==new
+    assert b'<script>const x=1;</script>' in new
+    assert new.split(b'</head>',1)[1]==old.split(b'</head>',1)[1]
+    assert sync_seo_metadata(rel,new,old)==new
+    for bad_live,bad_src in [(old,src.replace(b'og:url',b'og:unknown')),
+        (old,src.replace(url.encode(),b'https://wrong.example/')),
+        (old.replace(b'content="old"',b'content="old"><meta name="description" content="duplicate"'),src),
+        (old,src.replace(b'</head>',b'<meta property="og:title" content="duplicate"></head>'))]:
+        try: sync_seo_metadata(rel,bad_live,bad_src)
+        except RuntimeError: continue
+        raise AssertionError('Unsafe SEO metadata accepted')
+    print('PASS: SEO allowlist, legacy artifact, idempotence, body/scripts preserved, invalid/duplicate metadata rejected')
+
 def title_self_test():
     live=b'<html><head><title>old</title><meta name="description" content="keep"></head><body>keep</body></html>'
     for slug,name in SPOT_NAMES.items():
@@ -287,6 +402,7 @@ def title_self_test():
 
 def self_test():
     title_self_test()
+    metadata_self_test()
     def fixture(value):
         return {f'data/{spot}.json':json.dumps({'spot':{'id':spot},'generated_at':value}).encode() for spot in IDS}
     old=fixture('2026-11-28T08:00:00Z')
@@ -358,6 +474,7 @@ def guarded_sync(source,tmp):
         if rel=='index.html' and (b'data-forecast' in new or b'id="daily-forecast"' in new):
             raise RuntimeError('Home chart not removed')
         new=sync_spot_title(rel,new,source[rel])
+        new=sync_seo_metadata(rel,new,source[rel])
         (stage/rel).write_bytes(new)
     for rel in DATA:(stage/rel).write_bytes(source[rel])
     if len([p for p in stage.rglob('*') if p.is_file()])!=20:

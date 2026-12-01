@@ -1,0 +1,112 @@
+name: Kanto Onjuku forecast-only guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main workflow run ID
+        required: true
+        type: string
+      publish:
+        description: Allow only the three-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded Onjuku forecast opening and media
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, time, urllib.request
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          assets=('media/onjuku-hero-muted.mp4','media/onjuku-hero-poster.jpg')
+          spot='spots/onjuku/index.html'
+          guide='guides/onjuku/'
+          g.FILES=assets+(spot,)
+          g.GUIDES=assets
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(run,sha,True)
+          stage={rel:source[rel] for rel in assets}
+          for rel,digest in zip(assets,('00a1b89a3b5242f575a6ec5ac522ae6c9ef0a31999f1ce5faf3ebbc6cd147210','a0eb4ea25dd298f69ffc93fc4880e0922dc2eba1d9f19c32631f1bdb09222c06')):
+              g.need(g.sha(stage[rel])==digest,'Media hash mismatch: '+rel)
+          def read_guide():
+              url=g.BASE+guide+'?ks_verify='+str(time.time_ns())
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'}),timeout=30) as response:
+                  g.need(response.status==200,'Guide unavailable')
+                  raw=response.read()
+              g.need(b'onjuku-hero-muted.mp4' not in raw and b'<link rel="canonical" href="https://kanto.rss7.net/guides/onjuku/">' in raw,'Unexpected guide')
+              return raw
+          guide_before=read_guide()
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing media: '+rel)
+          old=before[spot]
+          g.need(b'<link rel="canonical" href="https://kanto.rss7.net/spots/onjuku/">' in old,'Wrong live spot')
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<div class="kugenuma-video-hero__advice">'
+          def cut(raw):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected markup anchors')
+              a=raw.index(start);b=raw.index(end,a)
+              return a,b,raw[a:b]
+          a,b,opening=cut(old)
+          _,_,new=cut(source[spot])
+          g.need(b'data-src="../../media/onjuku-hero-muted.mp4"' in new and b'queueVideo' in new and b'video.playbackRate=0.5' in new and b'class="onjuku-opening"' in new,'Invalid overlay')
+          g.need(b'<video' not in opening or opening==new,'Unexpected existing overlay')
+          stage[spot]=old[:a]+new+old[b:]
+          c,d,_=cut(stage[spot])
+          g.need(old[:a]==stage[spot][:c] and old[b:]==stage[spot][d:],'Non-opening bytes changed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'onjuku-release',before,stage)
+          g.need(read_guide()==guide_before,'Guide changed during preparation')
+          print('PASS: exact successful main build, verified media, three paths only; unchanged forecast body and guide; no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          def guarded_gate():
+              gate()
+              g.need(read_guide()==guide_before,'Guide changed during release')
+          g.transaction(g.Store,g.public,before,stage,guarded_gate)
+          print('PASS: public Onjuku overlay and unchanged guide verified')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onjuku-public-backup
+          path: |
+            ${{ runner.temp }}/onjuku-release/backup/
+            ${{ runner.temp }}/onjuku-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -56,6 +56,8 @@ jobs:
                       row = rows[spot]
                       if spot != "index" and row["spot"]["id"] != spot:
                           raise ValueError("ID mismatch")
+                      if spot == "index" and (len(row["spots"]) != len(spots) or {v["id"] for v in row["spots"]} != set(spots)):
+                          raise ValueError("Index spot set mismatch")
                       generated = datetime.fromisoformat(row["generated_at"])
                       if not slot <= generated <= now + timedelta(minutes=5):
                           raise ValueError("generation outside slot")
@@ -78,6 +80,31 @@ jobs:
               except Exception as e:
                   print("Public fetch failed:", spot, type(e).__name__)
                   return spot, {}
+          def self_test():
+              from copy import deepcopy
+              now = datetime(2026, 12, 1, 17, 25, tzinfo=jst)
+              stamp = now.replace(minute=10).isoformat()
+              rows = {s: {"spot": {"id": s}, "generated_at": stamp, "source_generated_at": stamp} for s in spots}
+              rows["index"] = {"generated_at": stamp, "spots": [{"id": s} for s in spots]}
+              assert slot_decision(now, rows)[0] is False
+              old = deepcopy(rows)
+              old["odo"]["generated_at"] = now.replace(hour=5, minute=10).isoformat()
+              assert slot_decision(now, old)[0] is True
+              mixed = deepcopy(rows)
+              mixed["odo"]["generated_at"] = now.isoformat()
+              assert slot_decision(now, mixed)[0] is True
+              missing = deepcopy(rows)
+              del missing["odo"]
+              assert slot_decision(now, missing)[0] is True
+              wrong = deepcopy(rows)
+              wrong["index"]["spots"].pop()
+              assert slot_decision(now, wrong)[0] is True
+              future = deepcopy(rows)
+              future["odo"]["generated_at"] = (now + timedelta(hours=1)).isoformat()
+              assert slot_decision(now, future)[0] is True
+              assert slot_decision(now.replace(hour=22), rows)[0] is False
+              print("Slot guard self-tests: 7/7 passed")
+          self_test()
           now = datetime.now(timezone.utc)
           # Test runs and explicit manual dispatch preserve the original behavior.
           if os.environ["EVENT_NAME"] != "schedule":

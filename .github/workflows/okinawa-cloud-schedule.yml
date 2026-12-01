@@ -1,0 +1,156 @@
+name: Okinawa cloud scheduled build and publish
+
+# Cloud-only orchestration. The existing guarded FTPS workflow is unchanged.
+# Manual dispatch defaults to build-only. Publication requires an explicit gate.
+on:
+  schedule:
+    - cron: '10 20,8 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish verified Okinawa build (main only; requires enable gate)'
+        type: boolean
+        default: false
+  push:
+    branches: [gpt/okinawa-cloud-schedule-20261201]
+    paths: [.github/workflows/okinawa-cloud-schedule.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okinawa-cloud-schedule
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: Check dedicated read-only source credential
+        working-directory: .
+        env:
+          SOURCE_KEY: ${{ secrets.OKINAWA_SOURCE_READONLY_DEPLOY_KEY }}
+        run: |
+          test -n "$SOURCE_KEY" || { echo "::error::Dedicated Okinawa read-only deploy key is not configured"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/okinawa-surfer-ks
+          ref: main
+          path: source
+          ssh-key: ${{ secrets.OKINAWA_SOURCE_READONLY_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Record source commit
+        run: git rev-parse HEAD
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: Fetch forecast inputs
+        run: |
+          set -e
+          for delay in 8 16 0; do
+            if php scripts/fetch_open_meteo.php; then exit 0; fi
+            if [ "$delay" -eq 0 ]; then exit 1; fi
+            sleep "$delay"
+          done
+      - name: Normalize, build and test
+        run: |
+          set -e
+          php scripts/normalize_open_meteo.php
+          php scripts/build_public_forecast.php
+          php scripts/build_pages_site.php
+          for f in scripts/*.php tests/*.php; do php -l "$f"; done
+          php tests/tide_jma_smoke.php
+          node tests/okinawa_pages_smoke.cjs build/pages
+      - name: Verify all 12 forecasts and archive only approved public files
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, zipfile
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+          root = Path("build/pages")
+          spots = "sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo".split()
+          expected = {"404.html", "about/index.html", "app.js", "contact/index.html",
+                      "data/index.json", "index.html", "privacy/index.html", "robots.txt", "sitemap.xml", "styles.css"}
+          expected |= {f"data/{s}.json" for s in spots}
+          expected |= {f"spots/{s}/index.html" for s in spots}
+          actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+          # The source builder produces an empty GitHub Pages marker. The FTPS
+          # bridge intentionally never publishes it; reject every other extra.
+          marker = root / ".nojekyll"
+          if marker.is_file() and not marker.is_symlink() and marker.stat().st_size == 0:
+              actual.discard(".nojekyll")
+          if actual != expected or any(p.is_symlink() for p in root.rglob("*")):
+              raise SystemExit(f"Unexpected files: missing={sorted(expected-actual)}, extra={sorted(actual-expected)}, symlink={any(p.is_symlink() for p in root.rglob(chr(42)))}")
+          now = datetime.now(timezone.utc)
+          for s in spots:
+              data = json.loads((root / f"data/{s}.json").read_text(encoding="utf-8"))
+              if data["spot"]["id"] != s:
+                  raise SystemExit(f"Unexpected spot: {s}")
+              for field, hours in (("generated_at", 1), ("source_generated_at", 3)):
+                  t = datetime.fromisoformat(data[field])
+                  if not now - timedelta(hours=hours) <= t <= now + timedelta(minutes=5):
+                      raise SystemExit(f"Stale or future timestamp: {s} {field}")
+          if sum((root / name).stat().st_size for name in expected) > 25_000_000:
+              raise SystemExit("Build exceeds approved archive size")
+          archive = Path(os.environ["RUNNER_TEMP"]) / "okinawa-pages.zip"
+          with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+              for name in sorted(expected):
+                  bundle.write(root / name, name)
+          print(f"Validated {len(spots)} spots / {len(expected)} public files")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: okinawa-scheduled-public-bundle
+          path: ${{ runner.temp }}/okinawa-pages.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: okinawa-scheduled-public-bundle
+          path: bundle
+      - name: Hand off verified bundle to existing Okinawa-only FTPS workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(sha256sum bundle/okinawa-pages.zip | cut -d' ' -f1)"
+          python3 - <<'PY'
+          import base64, json
+          from pathlib import Path
+          archive = Path("bundle/okinawa-pages.zip").read_bytes()
+          Path("blob.json").write_text(json.dumps({"encoding":"base64","content":base64.b64encode(archive).decode("ascii")}))
+          PY
+          blob="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input blob.json --jq .sha)"
+          [[ "$blob" =~ ^[0-9a-f]{40}$ ]]
+          run_id="$(gh api --method POST -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/workflows/okinawa-only-publish.yml/dispatches" -f ref=main -f "inputs[bundle_blob]=$blob" -f "inputs[bundle_sha256]=$sha" --jq .workflow_run_id)"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "Okinawa deploy run: $run_id"
+          for i in $(seq 1 120); do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
+            status="$(jq -r .status <<< "$run")"
+            if [ "$status" = completed ]; then
+              conclusion="$(jq -r .conclusion <<< "$run")"
+              [ "$conclusion" = success ] || { echo "::error::Okinawa deploy: $conclusion"; exit 1; }
+              echo "Existing deploy workflow verified production."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Okinawa deploy completion not confirmed"
+          exit 1

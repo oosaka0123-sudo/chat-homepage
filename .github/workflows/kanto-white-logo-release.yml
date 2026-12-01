@@ -1,0 +1,82 @@
+name: Kanto white logo guarded CSS release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Write only the existing Kanto styles.css after verification
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded append-only brand CSS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          g.FILES=('styles.css',)
+          g.GUIDES=()
+          marker=b'/* Approved K + wave white brand mark (2026-12-01).'
+          sha='4f20043c02703a7470862b636d28f363fce5f826'
+          path='prototype/spot-forecast/styles.css'
+          def read(ref):
+              return m.request('https://raw.githubusercontent.com/'+m.REPO+'/'+ref+'/'+path)
+          source=read(sha)
+          g.need(source.count(marker)==1,'Approved marker not unique')
+          suffix=source[source.index(marker):]
+          g.need(suffix.count(b'data:image/svg+xml,')==1 and len(suffix)<4000 and b'.site-header .brand-mark' in suffix,'Unexpected approved CSS')
+          def gate():
+              current=read('main')
+              g.need(current.count(marker)==1 and suffix in current,'Approved CSS changed on main')
+          gate()
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          with g.Store() as store:
+              before=g.snapshot(store)
+          old=before['styles.css']
+          g.need(old is not None and b'.brand-mark' in old and b'.site-header' in old,'Unexpected live CSS')
+          if marker in old:
+              g.need(old.count(marker)==1 and suffix in old,'Different existing logo CSS')
+              new=old
+          else:
+              new=old+b'\n'+suffix
+              g.need(new.startswith(old) and new[len(old)+1:]==suffix,'Append-only check failed')
+          stage={'styles.css':new}
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-logo-release',before,stage)
+          print('PASS: existing CSS preserved, one-path release, no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: no writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: public Kanto styles.css byte verification')
+          PY
+      - name: Save exact backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-logo-public-backup
+          path: |
+            ${{ runner.temp }}/kanto-logo-release/backup/
+            ${{ runner.temp }}/kanto-logo-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

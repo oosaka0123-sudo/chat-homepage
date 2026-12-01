@@ -1,0 +1,69 @@
+name: Tohoku domain bootstrap (guarded one-off)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tohoku-domain-bootstrap
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    if: github.actor == 'oosaka0123-sudo' && github.ref == 'refs/heads/main' && github.repository == 'oosaka0123-sudo/chat-homepage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify dedicated empty folder and publish neutral holding page
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ftplib, ssl, os, io, uuid, urllib.request, time
+          base = "https://tohoku.rss7.net/"
+          folder = "/tohoku"
+          marker = "TOHOKU-KS-BOOTSTRAP-" + uuid.uuid4().hex
+          probe = "tohoku-bootstrap-" + uuid.uuid4().hex + ".txt"
+          body = marker.encode("ascii")
+          html = ("""<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>東北サーファーKS｜公開準備中</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#102f43;color:#fff;font:16px system-ui,sans-serif}main{max-width:38rem;padding:2rem;line-height:1.9}h1{font-size:clamp(1.8rem,6vw,3rem)}a{color:#bce5ff}</style></head><body><main><h1>東北サーファーKS</h1><p>東北6県の波情報サイトを準備しています。</p><p>現在は予報・ランキングを公開していません。海の安全情報は気象庁の最新発表をご確認ください。</p><p><a href="https://www.jma.go.jp/bosai/warning/">気象庁の警報・注意報</a> ／ <a href="https://www.jma.go.jp/bosai/tsunami/">津波情報</a></p></main><!-- """ + marker + """ --></body></html>""").encode("utf-8")
+          def public_read(path):
+              req=urllib.request.Request(base+path+"?v="+marker,headers={"Cache-Control":"no-cache"})
+              with urllib.request.urlopen(req,timeout=12) as r:
+                  if r.status!=200 or not r.geturl().startswith(base):raise RuntimeError("unexpected public response")
+                  return r.read(200000)
+          def remote_read(ftp,name):
+              out=io.BytesIO(); ftp.retrbinary("RETR "+name,out.write); return out.getvalue()
+          def names(ftp):
+              # Require both listings to succeed; any file, including dotfiles, blocks writing.
+              n=ftp.nlst()
+              lines=[];ftp.retrlines("LIST -a",lines.append)
+              ordinary=[x for x in n if x.rsplit("/",1)[-1] not in ("",".","..")]
+              hidden=[x for x in lines if x.strip() and not x.startswith("total ") and x.split()[-1] not in (".","..")]
+              return bool(ordinary or hidden)
+          assert os.environ.get("FTP_USER") and os.environ.get("FTP_PASSWORD"),"missing shared deploy credentials"
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=15) as ftp:
+              ftp.connect("ftp.lolipop.jp",21);ftp.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);ftp.prot_p()
+              ftp.cwd(folder)
+              if ftp.pwd().rstrip("/")!=folder:raise RuntimeError("unexpected FTP directory")
+              if names(ftp):raise RuntimeError("dedicated folder not empty; no writes")
+              print("FTPS authenticated, dedicated folder empty")
+              try:
+                  ftp.storbinary("STOR "+probe,io.BytesIO(body))
+                  if public_read(probe)!=body:raise RuntimeError("public folder mapping mismatch")
+                  print("public hostname maps to /tohoku")
+              finally:
+                  try:
+                      if remote_read(ftp,probe)==body:ftp.delete(probe)
+                  except ftplib.error_perm:pass
+              if names(ftp):raise RuntimeError("folder changed; refusing index upload")
+              try:
+                  ftp.storbinary("STOR index.html",io.BytesIO(html))
+                  if remote_read(ftp,"index.html")!=html:raise RuntimeError("uploaded bytes mismatch")
+                  for path in ("","index.html"):
+                      if marker.encode("ascii") not in public_read(path):raise RuntimeError("holding page verification failed")
+                  print("TOHOKU_HOLDING_PAGE_OK HTTP 200, root and index; no forecast published")
+              except Exception:
+                  try:
+                      if remote_read(ftp,"index.html")==html:ftp.delete("index.html")
+                  except ftplib.error_perm:pass
+                  raise
+          PY

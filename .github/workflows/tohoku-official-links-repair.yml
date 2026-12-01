@@ -1,0 +1,66 @@
+name: Tohoku official links repair
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tohoku-domain-bootstrap
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: github.actor == 'oosaka0123-sudo' && github.ref == 'refs/heads/main' && github.repository == 'oosaka0123-sudo/chat-homepage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Replace only obsolete JMA links in known Tohoku release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/a2064b10e461a27aca1d81e955a70518e2dc97aa" --jq .content > "$RUNNER_TEMP/info.b64"
+          python3 - <<'PY'
+          import base64,ftplib,hashlib,io,os,pathlib,ssl,urllib.request,uuid,zipfile
+          base="https://tohoku.rss7.net/"
+          archive=base64.b64decode(pathlib.Path(os.environ["RUNNER_TEMP"],"info.b64").read_bytes())
+          assert hashlib.sha256(archive).hexdigest()=="b311e21c8b3a16242cf0700ff48e2abddf894486f4287b08f24c727778feca27"
+          ids="misawa momoishi shichiri-nagahama taneichi namiita koizumi shobutahama sendai-shinko kitaizumi iwasawa yotsukura miyazawa nishime miyanoura yunohama".split()
+          paths=["index.html"]+["spots/"+s+"/index.html" for s in ids]
+          with zipfile.ZipFile(io.BytesIO(archive)) as z: old={p:z.read(p) for p in paths}
+          new={p:b.replace(b"https://www.jma.go.jp/bosai/tsunami/",b"https://www.jma.go.jp/bosai/map.html?contents=tsunami").replace(b"https://www.jma.go.jp/bosai/warning/",b"https://www.jma.go.jp/bosai/map.html?contents=warning") for p,b in old.items()}
+          assert all(new[p]!=old[p] for p in paths)
+          def public(p):
+              req=urllib.request.Request(base+p+"?v="+uuid.uuid4().hex,headers={"Cache-Control":"no-cache"})
+              with urllib.request.urlopen(req,timeout=12) as r:
+                  assert r.status==200 and r.geturl().startswith(base)
+                  return r.read(200000)
+          for url in ("https://www.jma.go.jp/bosai/map.html?contents=tsunami","https://www.jma.go.jp/bosai/map.html?contents=warning"):
+              with urllib.request.urlopen(url,timeout=12) as r: assert r.status==200
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=15) as ftp:
+              ftp.connect("ftp.lolipop.jp",21);ftp.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);ftp.prot_p()
+              ftp.cwd("/tohoku");assert ftp.pwd().rstrip("/")=="/tohoku"
+              def read(p):
+                  b=io.BytesIO();ftp.retrbinary("RETR "+p,b.write);return b.getvalue()
+              for p in paths: assert read(p)==old[p] and public(p)==old[p],p
+              changed=[]
+              def put(p,b):
+                  tmp=p+".tohoku-"+uuid.uuid4().hex
+                  try:
+                      ftp.storbinary("STOR "+tmp,io.BytesIO(b));assert read(tmp)==b
+                      ftp.rename(tmp,p)
+                  finally:
+                      try: ftp.delete(tmp)
+                      except ftplib.error_perm: pass
+              try:
+                  for p in paths:
+                      assert read(p)==old[p]
+                      put(p,new[p]);changed.append(p)
+                  for p in paths: assert read(p)==new[p] and public(p)==new[p],p
+                  assert public("")==new["index.html"]
+                  print("TOHOKU_OFFICIAL_LINKS_OK 16/16")
+              except Exception:
+                  for p in reversed(changed):
+                      if read(p)==new[p]:put(p,old[p])
+                  raise
+          PY

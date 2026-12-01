@@ -7,11 +7,11 @@ on:
         required: true
         type: string
       source_run:
-        description: Successful Kanto main workflow run ID
+        description: Successful Kanto main or tree-identical merged PR run ID
         required: true
         type: string
       publish:
-        description: Allow the three-path production release (false is read-only)
+        description: Allow the single HTML production release (false is read-only)
         required: true
         default: false
         type: boolean
@@ -55,7 +55,17 @@ jobs:
           def gate():
               g.need(m.api('commits/main')['sha']==sha,'Source main moved')
           gate()
-          source=g.source_for(run,sha,True)
+          run_info=m.api('actions/runs/'+run)
+          if run_info['event']=='pull_request':
+              pr=m.api('pulls/103')
+              g.need(pr['merged'] and pr['base']['ref']=='main' and pr['merge_commit_sha']==sha and pr['head']['sha']==run_info['head_sha'],'PR must be exact merged revision')
+              g.need(run_info['status']=='completed' and run_info['conclusion']=='success' and run_info['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','Not a successful approved build')
+              g.need(m.api('commits/'+run_info['head_sha'])['commit']['tree']['sha']==m.api('commits/'+sha)['commit']['tree']['sha'],'PR and main trees differ')
+              with m.source_artifact(run_info) as archive:
+                  source={spot:m.extract_member(archive,spot)}
+              print('PASS: exact merged PR tree equals main; using verified artifact without forecast refetch')
+          else:
+              source=g.source_for(run,sha,True)
           with g.Store() as store:
               before=g.snapshot(store)
           old=before[spot]

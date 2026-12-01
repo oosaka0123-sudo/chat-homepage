@@ -85,6 +85,44 @@ jobs:
       - name: Install lftp
         run: sudo apt-get update && sudo apt-get install -y lftp
 
+      - name: Reject older bundle before FTPS
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, json, time, urllib.request, urllib.error
+          from pathlib import Path
+          from datetime import datetime
+          files = sorted(Path("okinawa-public/data").glob("*.json"))
+          def compare(local, remote):
+              incoming = datetime.fromisoformat(local["generated_at"])
+              current = datetime.fromisoformat(remote["generated_at"])
+              if current > incoming:
+                  raise ValueError("A newer public forecast exists; refusing overwrite")
+          def check(file):
+              url = "https://okinawa.rss7.net/data/" + file.name + "?v=prepublish-" + str(time.time_ns())
+              request = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      remote = json.load(response)
+              except urllib.error.HTTPError as error:
+                  if error.code == 404:
+                      print("Missing public file may be repaired:", file.name)
+                      return
+                  raise
+              except (json.JSONDecodeError, UnicodeDecodeError):
+                  print("Malformed public JSON may be repaired:", file.name)
+                  return
+              local = json.loads(file.read_text(encoding="utf-8"))
+              try:
+                  compare(local, remote)
+              except (KeyError, TypeError):
+                  raise ValueError("Cannot establish published timestamp: " + file.name)
+          if len(files) != 13:
+              raise SystemExit("Unexpected forecast file count")
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              list(pool.map(check, files))
+          print("No newer public forecast detected across all 13 JSON files")
+          PY
+
       - name: Publish only to /okinawa over FTPS
         env:
           FTP_USER: ${{ secrets.CHAT_FTP_USER }}

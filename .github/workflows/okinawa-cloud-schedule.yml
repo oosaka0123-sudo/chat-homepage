@@ -4,7 +4,9 @@ name: Okinawa cloud scheduled build and publish
 # Manual dispatch defaults to build-only. Publication requires an explicit gate.
 on:
   schedule:
-    - cron: '10 20,8 * * *'
+    # Existing 05:10/17:10 dispatcher is retained. Recovery checks after its grace period.
+    - cron: '25,45 20,8 * * *'
+    - cron: '5 21,9 * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -12,7 +14,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [gpt/okinawa-cloud-schedule-20261201]
+    branches: [gpt/okinawa-slot-recovery-20261201]
     paths: [.github/workflows/okinawa-cloud-schedule.yml]
 
 permissions:
@@ -23,8 +25,103 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  slot:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      needed: ${{ steps.guard.outputs.needed }}
+    steps:
+      - name: Check all published forecasts for current JST slot
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, json, os, time, urllib.request
+          from datetime import datetime, timedelta, timezone
+          jst = timezone(timedelta(hours=9))
+          spots = "sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo".split()
+          def slot_decision(now, rows):
+              # A delayed runner must not publish outside the recovery window.
+              local = now.astimezone(jst)
+              slots = [local.replace(hour=h, minute=10, second=0, microsecond=0) for h in (5, 17)]
+              valid = [s for s in slots if s <= local <= s + timedelta(hours=3)]
+              if not valid:
+                  return False, "outside current JST recovery window"
+              slot = valid[-1]
+              stamps = []
+              for spot in spots + ["index"]:
+                  try:
+                      row = rows[spot]
+                      if spot != "index" and row["spot"]["id"] != spot:
+                          raise ValueError("ID mismatch")
+                      if spot == "index" and (len(row["spots"]) != len(spots) or {v["id"] for v in row["spots"]} != set(spots)):
+                          raise ValueError("Index spot set mismatch")
+                      generated = datetime.fromisoformat(row["generated_at"])
+                      if not slot <= generated <= now + timedelta(minutes=5):
+                          raise ValueError("generation outside slot")
+                      if spot != "index":
+                          source = datetime.fromisoformat(row["source_generated_at"])
+                          if not slot - timedelta(minutes=5) <= source <= generated + timedelta(minutes=5):
+                              raise ValueError("source outside slot")
+                      stamps.append(generated)
+                  except (KeyError, ValueError, TypeError):
+                      return True, "missing, stale or inconsistent forecast: " + spot
+              if len(set(stamps)) != 1:
+                  return True, "mixed forecast generation"
+              return False, "all 12 spots and index already published for current slot"
+          def fetch(spot):
+              url = "https://okinawa.rss7.net/data/" + spot + ".json?v=slot-" + str(time.time_ns())
+              req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+              try:
+                  with urllib.request.urlopen(req, timeout=12) as res:
+                      return spot, json.load(res)
+              except Exception as e:
+                  print("Public fetch failed:", spot, type(e).__name__)
+                  return spot, {}
+          def self_test():
+              from copy import deepcopy
+              now = datetime(2026, 12, 1, 17, 25, tzinfo=jst)
+              stamp = now.replace(minute=10).isoformat()
+              rows = {s: {"spot": {"id": s}, "generated_at": stamp, "source_generated_at": stamp} for s in spots}
+              rows["index"] = {"generated_at": stamp, "spots": [{"id": s} for s in spots]}
+              assert slot_decision(now, rows)[0] is False
+              old = deepcopy(rows)
+              old["odo"]["generated_at"] = now.replace(hour=5, minute=10).isoformat()
+              assert slot_decision(now, old)[0] is True
+              mixed = deepcopy(rows)
+              mixed["odo"]["generated_at"] = now.isoformat()
+              assert slot_decision(now, mixed)[0] is True
+              missing = deepcopy(rows)
+              del missing["odo"]
+              assert slot_decision(now, missing)[0] is True
+              wrong = deepcopy(rows)
+              wrong["index"]["spots"].pop()
+              assert slot_decision(now, wrong)[0] is True
+              future = deepcopy(rows)
+              future["odo"]["generated_at"] = (now + timedelta(hours=1)).isoformat()
+              assert slot_decision(now, future)[0] is True
+              assert slot_decision(now.replace(hour=22), rows)[0] is False
+              print("Slot guard self-tests: 7/7 passed")
+          self_test()
+          now = datetime.now(timezone.utc)
+          # Branch push tests exercise the slot logic without re-fetching forecasts.
+          if os.environ["EVENT_NAME"] == "push":
+              needed, reason = False, "branch guard test only; no API fetch or deployment"
+          elif os.environ["EVENT_NAME"] != "schedule":
+              needed, reason = True, "manual build"
+          else:
+              with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+                  rows = dict(pool.map(fetch, spots + ["index"]))
+              needed, reason = slot_decision(now, rows)
+          print(reason)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("needed=" + str(needed).lower() + "\n")
+          PY
+  build:
+    needs: slot
+    if: needs.slot.outputs.needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

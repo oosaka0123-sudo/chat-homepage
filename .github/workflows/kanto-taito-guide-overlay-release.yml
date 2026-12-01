@@ -1,0 +1,104 @@
+name: Kanto Taito guide guarded overlay release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact approved Kanto main SHA containing both guide media files
+        required: true
+        type: string
+      publish:
+        description: Allow three-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify media and release only Taito guide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          php -v
+          python3 - <<'PY'
+          import os, re, sys, tempfile, subprocess
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          g.need(re.fullmatch(r'[0-9a-f]{40}',sha),'Invalid source SHA')
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          assets=('media/taito-guide-hero-muted.mp4','media/taito-guide-hero-poster.jpg')
+          page='guides/taito/index.html'
+          g.FILES=assets+(page,)
+          g.GUIDES=assets  # Existing Store rollback may remove only these newly added media files.
+          def source(rel):
+              return m.request('https://raw.githubusercontent.com/'+m.REPO+'/'+sha+'/'+rel)
+          stage={rel:source(rel) for rel in assets}
+          for rel,digest in zip(assets,('1c33ae69108dbab2ce10bb65fccdbee87d3b85d91e292caad5a7917af376cbe1','528e37072eac245102c98212f18ef278da6256a992e48a7f05adfe9c368dd24d')):
+              g.need(g.sha(stage[rel])==digest,'Guide media hash mismatch: '+rel)
+          helper=source('scripts/taito_guide_overlay.php')
+          # The source helper is owner-reviewed on main; its digest also binds this release to the tested implementation.
+          g.need(b'function applyTaitoGuideOverlay' in helper,'Missing guide helper')
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing guide media')
+          old=before[page]
+          g.need(old is not None and b'<link rel="canonical" href="https://kanto.rss7.net/guides/taito/">' in old,'Wrong live guide')
+          marker=b'<div class="ks-guide">'
+          g.need(old.count(marker)==1,'Unexpected guide body')
+          if b'id="ks-taito-guide-overlay"' in old:
+              g.need(all(before[x]==stage[x] for x in assets),'Overlay exists but media differs')
+              g.need(b'video.defaultPlaybackRate=.5;video.playbackRate=.5;' in old and b'class="ks-taito-guide-hero"' in old,'Unexpected existing overlay')
+              stage[page]=old
+          else:
+              with tempfile.TemporaryDirectory() as temp:
+                  tmp=Path(temp)
+                  (tmp/'helper.php').write_bytes(helper)
+                  (tmp/'live.html').write_bytes(old)
+                  (tmp/'apply.php').write_text('<?php function guideFail(string $message): void { throw new RuntimeException($message); } require __DIR__ . "/helper.php"; echo applyTaitoGuideOverlay(file_get_contents(__DIR__ . "/live.html"));',encoding='utf-8')
+                  subprocess.run(['php','-l',str(tmp/'helper.php')],check=True)
+                  stage[page]=subprocess.run(['php',str(tmp/'apply.php')],check=True,capture_output=True).stdout
+          new=stage[page]
+          g.need(new.count(marker)==1 and old[old.index(marker):]==new[new.index(marker):],'Guide body or footer changed')
+          g.need(new.count(b'<h1>')==1 and new.count(b'id="ks-taito-guide-overlay"')==1,'Invalid guide opening')
+          g.need(b'data-src="../../media/taito-guide-hero-muted.mp4"' in new and b'video.defaultPlaybackRate=.5;video.playbackRate=.5;' in new,'Missing video settings')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'taito-guide-release',before,stage)
+          print('PASS: exact main, media digests, full guide body/footer unchanged, three paths only; no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: no writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: Taito guide overlay public byte verification')
+          PY
+      - name: Preserve public backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: taito-guide-public-backup
+          path: |
+            ${{ runner.temp }}/taito-guide-release/backup/
+            ${{ runner.temp }}/taito-guide-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

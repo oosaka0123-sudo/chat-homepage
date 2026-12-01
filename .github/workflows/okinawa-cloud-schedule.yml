@@ -106,9 +106,11 @@ jobs:
               print("Slot guard self-tests: 7/7 passed")
           self_test()
           now = datetime.now(timezone.utc)
-          # Test runs and explicit manual dispatch preserve the original behavior.
-          if os.environ["EVENT_NAME"] != "schedule":
-              needed, reason = True, "non-scheduled build"
+          # Branch push tests exercise the slot logic without re-fetching forecasts.
+          if os.environ["EVENT_NAME"] == "push":
+              needed, reason = False, "branch guard test only; no API fetch or deployment"
+          elif os.environ["EVENT_NAME"] != "schedule":
+              needed, reason = True, "manual build"
           else:
               with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
                   rows = dict(pool.map(fetch, spots + ["index"]))

@@ -1,0 +1,116 @@
+name: Kanto Katakai guarded overlay release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Allow the four-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only Katakai overlays
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha='7d8010051f12020b3af97ae2cb76016747b44729'
+          run='46571668760'
+          assets=('media/katakai-hero-muted.mp4','media/katakai-hero-poster.jpg')
+          guide='guides/katakai/index.html'
+          spot='spots/katakai/index.html'
+          g.FILES=assets+(guide,spot)
+          g.GUIDES=assets
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(run,sha,True)
+          stage={rel:source[rel] for rel in assets}
+          for rel,digest in zip(assets,('8eddb64aec8766de60b2cbb8e54f7b647f3698cae2fd14c7b0746b659d23e9a5','8d140a802348c8ee302d8270e668f1f3dde8b9f1b5aaea26db1556d4ae18ad2c')):
+              g.need(g.sha(stage[rel])==digest,'Media hash mismatch: '+rel)
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing media: '+rel)
+          def cut(raw,start,end):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected markup anchors')
+              a=raw.index(start);b=raw.index(end,a)
+              return a,b,raw[a:b]
+          def patch_guide(old,src):
+              marker=b'<div class="ks-guide">'
+              css_marker=b'<style id="ks-katakai-guide-overlay">'
+              old_main=b'<main class="info-page ks-info-page">'
+              new_main=b'<main class="info-page ks-info-page ks-guide-overlay-page">'
+              g.need(b'<link rel="canonical" href="https://kanto.rss7.net/guides/katakai/">' in old,'Wrong live guide')
+              g.need(src.count(css_marker)==1 and src.count(new_main)==1 and src.count(b'</main>')==1,'Invalid generated guide')
+              a=src.index(css_marker);b=src.index(b'</style>',a)+len(b'</style>')
+              css=src[a:b]
+              _,_,opening=cut(src,new_main,marker)
+              g.need(b'katakai-hero-muted.mp4' in opening and b'video.playbackRate=0.5' in opening and b'id="guide-content"' in opening,'Missing guide overlay')
+              if css_marker in old:
+                  g.need(old.count(css_marker)==1 and old.count(new_main)==1 and css in old and opening in old,'Unexpected existing overlay')
+                  return old
+              g.need(old.count(b'</head>')==1 and old.count(b'</main>')==1,'Invalid live guide')
+              a,b,_=cut(old,old_main,marker)
+              new=old[:a]+opening+old[b:]
+              new=new.replace(b'</head>',css+b'\n</head>',1).replace(b'</main>',b'</div></main>',1)
+              g.need(new.count(b'<h1>')==1,'Invalid single H1')
+              g.need(new[new.index(marker):].replace(b'</div></main>',b'</main>',1)==old[old.index(marker):],'Guide body/footer changed')
+              return new
+          def patch_spot(old,src):
+              start=b'<section class="kugenuma-video-hero"'
+              end=b'<div class="kugenuma-video-hero__advice">'
+              g.need(b'<link rel="canonical" href="https://kanto.rss7.net/spots/katakai/">' in old,'Wrong live spot')
+              a,b,opening=cut(old,start,end)
+              _,_,new=cut(src,start,end)
+              g.need(b'katakai-hero-muted.mp4' in new and b'video.playbackRate=0.5' in new and b'class="katakai-opening"' in new,'Missing spot overlay')
+              if opening==new: return old
+              g.need(b'<video' not in opening,'Unexpected existing spot video')
+              result=old[:a]+new+old[b:]
+              c,d,_=cut(result,start,end)
+              g.need(old[:a]==result[:c] and old[b:]==result[d:],'Non-opening bytes changed')
+              return result
+          stage[guide]=patch_guide(before[guide],source[guide])
+          stage[spot]=patch_spot(before[spot],source[spot])
+          g.need(patch_guide(stage[guide],source[guide])==stage[guide] and patch_spot(stage[spot],source[spot])==stage[spot],'Idempotence failed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'katakai-release',before,stage)
+          print('PASS: exact successful main build, media digests, unchanged guide content and forecast body, four paths only; no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: Katakai four-path production release verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: katakai-public-backup
+          path: |
+            ${{ runner.temp }}/katakai-release/backup/
+            ${{ runner.temp }}/katakai-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify and release only Taito fullscreen opening
+      - name: Verify and release only Taito half-speed setting
         env:
           GH_TOKEN: ${{ github.token }}
           FTP_USER: ${{ secrets.CHAT_FTP_USER }}
@@ -36,9 +36,9 @@ jobs:
           sys.path.insert(0,'.github/scripts')
           import kanto_guide_release as g
           import kanto_model_sync as m
-          run='46558735315'
-          tested='82d473777392b1ca68b7b1f7547c7f1f7055c0a5'
-          commit='d970d7201088e4deb4360c1794bdd6b5debfe889'
+          run='46561467711'
+          tested='780e51d030c645a4b8e83a0ca072565405463fc7'
+          commit='9e6c1e7ce99b1de2d7efa667a3898d7f8d6b4414'
           assets=('media/taito-hero-muted.mp4','media/taito-hero-poster.jpg')
           page='spots/taito/index.html'
           g.FILES=assets+(page,)
@@ -66,8 +66,10 @@ jobs:
               a,b,old=prefix(live)
               _,_,new=prefix(src)
               g.need(new.count(b'taito-hero-muted.mp4')==1 and b'<div class="taito-opening">' in new and b'taito-opening-scroll' in new and b'MutationObserver(update)' in new,'Invalid fullscreen source')
+              g.need(b'video.defaultPlaybackRate=0.5;' in new and b'video.playbackRate=0.5;' in new,'Half-speed settings absent')
               if old==new: return live
-              g.need(g.sha(old)=='819e3be47946019eb84dfe16ec85fd4dcba32f000da49503f0ad80ab544e398f','Unexpected live hero bytes; refusing overwrite')
+              insertion=b'        video.defaultPlaybackRate=0.5;\n        video.playbackRate=0.5;\n'
+              g.need(new.count(insertion)==1 and new.replace(insertion,b'',1)==old,'Unexpected change outside half-speed settings')
               return live[:a]+new+live[b:]
           with g.Store() as store:
               before=g.snapshot(store)

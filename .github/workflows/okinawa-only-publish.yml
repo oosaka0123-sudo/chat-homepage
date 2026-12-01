@@ -106,22 +106,35 @@ jobs:
           bye
           EOF
 
-      - name: Verify Okinawa production
+      - name: Verify all Okinawa production files exactly
         run: |
           set -euo pipefail
           base="https://okinawa.rss7.net"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-            "$base/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-index.html"
-          grep -Fq "$base/" "$RUNNER_TEMP/okinawa-index.html"
+          verify_file() {
+            local file="$1" path="$1" attempt target
+            case "$file" in
+              index.html|*/index.html)
+                if [[ "$file" != data/* ]]; then path="${file%index.html}"; fi ;;
+            esac
+            target="$RUNNER_TEMP/okinawa-verify-$(printf '%s' "$file" | tr '/' '_')"
+            for attempt in 1 2 3 4 5 6; do
+              if curl --fail --silent --show-error --compressed \
+                  --proto '=https' --connect-timeout 10 --max-time 20 \
+                  -H 'Cache-Control: no-cache' \
+                  "$base/$path?v=$GITHUB_RUN_ID-$attempt-$(date +%s%N)" -o "$target" \
+                  && cmp -s "okinawa-public/$file" "$target"; then
+                echo "Verified $file"
+                return 0
+              fi
+              echo "::warning::Attempt $attempt: published $file not yet identical."
+              if [ "$attempt" -lt 6 ]; then sleep 5; fi
+            done
+            echo "::error::Published $file does not match this build exactly."
+            return 1
+          }
+          files=(404.html about/index.html app.js contact/index.html data/index.json index.html privacy/index.html robots.txt sitemap.xml styles.css)
           for spot in sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo; do
-            curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-              "$base/spots/$spot/?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-$spot.html"
-            curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
-              "$base/data/$spot.json?v=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/okinawa-$spot.json"
-            grep -Fq "$base/spots/$spot/" "$RUNNER_TEMP/okinawa-$spot.html"
-            cmp -s "okinawa-public/data/$spot.json" "$RUNNER_TEMP/okinawa-$spot.json" || {
-              echo "::error::Published $spot JSON does not match this build exactly."
-              exit 1
-            }
+            files+=("data/$spot.json" "spots/$spot/index.html")
           done
-          echo "Okinawa top and all configured spot pages and JSON files verified."
+          for file in "${files[@]}"; do verify_file "$file"; done
+          echo "All ${#files[@]} Okinawa public files verified byte-for-byte."

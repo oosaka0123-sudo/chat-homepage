@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [gpt/okinawa-slot-recovery-20261201]
+    branches: [gpt/okinawa-dispatch-poll-retry-20261202]
     paths: [.github/workflows/okinawa-cloud-schedule.yml]
 
 permissions:
@@ -239,8 +239,18 @@ jobs:
           [[ "$run_id" =~ ^[0-9]+$ ]]
           echo "Okinawa deploy run: $run_id"
           for i in $(seq 1 120); do
-            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
-            status="$(jq -r .status <<< "$run")"
+            # The dispatch response can precede visibility of the new run in the GET API.
+            # Never dispatch again here: the original child may already be publishing.
+            if ! run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"; then
+              echo "::warning::Okinawa deploy run $run_id not yet queryable (poll $i/120); retrying."
+              sleep 10
+              continue
+            fi
+            if ! status="$(jq -er --arg id "$run_id" 'select((.id|tostring) == $id) | .status | select(type == "string" and length > 0)' <<< "$run")"; then
+              echo "::warning::Unexpected deploy status response (poll $i/120); retrying."
+              sleep 10
+              continue
+            fi
             if [ "$status" = completed ]; then
               conclusion="$(jq -r .conclusion <<< "$run")"
               [ "$conclusion" = success ] || { echo "::error::Okinawa deploy: $conclusion"; exit 1; }

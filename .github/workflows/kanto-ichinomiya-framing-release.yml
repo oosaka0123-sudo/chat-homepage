@@ -68,7 +68,7 @@ jobs:
           a,b,opening=cut(old)
           _,_,new=cut(source[spot])
           g.need(b'ichinomiya-hero-muted.mp4' in opening and b'ichinomiya-hero-muted.mp4' in new,'Unexpected video')
-          g.need(b'object-fit:contain' in new and b'ichinomiya-mobile-poster' in new,'Missing portrait framing')
+          g.need(b'height:82svh' in new and b'object-position:76% center' in new and b'object-fit:cover' in new and b'ichinomiya-mobile-poster' not in new,'Missing balanced portrait framing')
           g.need(b'queueVideo' in new and b'video.playbackRate=0.5' in new,'Video controls changed')
           stage={spot:old[:a]+new+old[b:]}
           c,d,_=cut(stage[spot])

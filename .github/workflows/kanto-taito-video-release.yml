@@ -1,0 +1,99 @@
+name: Kanto Taito guarded video release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish verified Taito-only changes
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only Taito video, poster and hero
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import sys, os, re, json
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          run='46555622885'
+          commit='72a48b585fb22d39b26c496acc44f972c3998cb0'
+          assets=('media/taito-hero-muted.mp4','media/taito-hero-poster.jpg')
+          page='spots/taito/index.html'
+          g.FILES=assets+(page,)
+          g.GUIDES=assets
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          publishing=os.environ.get('PUBLISH')=='true'
+          source=g.source_for(run,commit,publishing)
+          for rel,digest in zip(assets,('28b9829b0a6c41e347a9301f028bf3e67a42d9569b85fe6ddf6377954d2213a4','5c66fe8ae58dbf881b4e96d8b171789129c55211fa95dea865d4cce8af15d7f3')):
+              g.need(g.sha(source[rel])==digest,'Source media hash mismatch')
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<p class="kugenuma-video-hero__eyebrow">'
+          def prefix(raw):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected hero anchors')
+              a=raw.index(start); b=raw.index(end,a)
+              return a,b,raw[a:b]
+          def patch(live,src):
+              a,b,old=prefix(live)
+              _,_,new=prefix(src)
+              g.need(new.count(b'taito-hero-muted.mp4')==1 and b'taito-motion-controls' in new and b'taito-hero-poster.jpg' in new,'Invalid source hero')
+              if old==new: return live
+              g.need(b'taito-hero-muted.mp4' not in old and b'<video ' not in old,'Unexpected existing hero')
+              # Reverse only the three known insertions, then require identical old hero.
+              restored,n=re.subn(rb'\n        \.kugenuma-video-hero\{background:#082331 url\(".*?\n      </style>',b'\n      </style>',new,count=1,flags=re.S)
+              g.need(n==1,'Unexpected source CSS')
+              restored,n=re.subn(rb'<video poster="[^"]+" autoplay muted loop playsinline[^>]*>\s*<source[^>]*>\s*</video>',b'',restored,count=1)
+              g.need(n==1,'Unexpected source video')
+              restored,n=re.subn(rb'<div class="taito-motion-controls">.*?</script>',b'',restored,count=1,flags=re.S)
+              g.need(n==1,'Unexpected source controls')
+              g.need(re.sub(rb'\s+',b' ',restored).strip()==re.sub(rb'\s+',b' ',old).strip(),'Unexpected difference outside video additions')
+              return live[:a]+new+live[b:]
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          stage={rel:source[rel] for rel in assets}
+          for rel in assets: g.need(before[rel] in (None,stage[rel]),'Existing different media')
+          stage[page]=patch(before[page],source[page])
+          g.need(patch(stage[page],source[page])==stage[page],'Idempotence failed')
+          out=Path(os.environ['RUNNER_TEMP'])/'taito-release'
+          g.record(out,before,stage)
+          print('PASS: exact successful source, media hashes, three-path scope, unchanged remainder, HTTP/FTPS snapshot')
+          if not publishing:
+              print('DRY RUN: zero writes'); sys.exit(0)
+          def gate():
+              g.need(m.api('commits/main')['sha']==commit,'Source main moved')
+          # Existing transaction backs up, stages in same directory, verifies public bytes,
+          # and restores old files / removes only previously absent new files on failure.
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: Taito three-path release verified')
+          PY
+      - name: Save public backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: taito-public-backup
+          path: |
+            ${{ runner.temp }}/taito-release/backup/
+            ${{ runner.temp }}/taito-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

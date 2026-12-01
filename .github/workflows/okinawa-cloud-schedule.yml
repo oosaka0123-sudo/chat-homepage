@@ -80,8 +80,13 @@ jobs:
           expected |= {f"data/{s}.json" for s in spots}
           expected |= {f"spots/{s}/index.html" for s in spots}
           actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+          # The source builder produces an empty GitHub Pages marker. The FTPS
+          # bridge intentionally never publishes it; reject every other extra.
+          marker = root / ".nojekyll"
+          if marker.is_file() and not marker.is_symlink() and marker.stat().st_size == 0:
+              actual.discard(".nojekyll")
           if actual != expected or any(p.is_symlink() for p in root.rglob("*")):
-              raise SystemExit("Unexpected file list or symlink")
+              raise SystemExit(f"Unexpected files: missing={sorted(expected-actual)}, extra={sorted(actual-expected)}, symlink={any(p.is_symlink() for p in root.rglob(chr(42)))}")
           now = datetime.now(timezone.utc)
           for s in spots:
               data = json.loads((root / f"data/{s}.json").read_text(encoding="utf-8"))

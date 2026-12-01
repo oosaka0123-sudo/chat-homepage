@@ -1,0 +1,114 @@
+name: Kanto Oarai Onuki forecast-only guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main workflow run ID
+        required: true
+        type: string
+      publish:
+        description: Allow the three-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only Oarai Onuki forecast overlay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          assets=('media/oarai_onuki-hero-muted.mp4','media/oarai_onuki-hero-poster.jpg')
+          spot='spots/oarai-onuki/index.html'
+          guide='guides/oarai-onuki/index.html'
+          g.FILES=assets+(spot,)
+          g.GUIDES=assets
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(run,sha,True)
+          stage={rel:source[rel] for rel in assets}
+          for rel,digest in zip(assets,('7ed50a4683ecc1f52bcdb3199ac34b7cc46af459912ce1b13c5ab3cb32b5953a','a7448f2cd4e339fadcb0472173620a6655589edd8d34d317cc0009cb02dca4e3')):
+              g.need(g.sha(stage[rel])==digest,'Media hash mismatch: '+rel)
+          def read_guide():
+              from urllib.request import Request,urlopen
+              import time
+              url=g.BASE+guide.removesuffix('index.html')+'?ks_verify='+str(time.time_ns())
+              with urlopen(Request(url,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'}),timeout=30) as response:
+                  raw=response.read()
+              g.need(b'oarai_onuki-hero-muted.mp4' not in raw,'Unexpected guide')
+              return raw
+          guide_before=read_guide()
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing media: '+rel)
+          old=before[spot]
+          g.need(b'<link rel="canonical" href="https://kanto.rss7.net/spots/oarai-onuki/">' in old,'Wrong live spot')
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<div class="kugenuma-video-hero__advice">'
+          def cut(raw):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected markup anchors')
+              a=raw.index(start);b=raw.index(end,a)
+              return a,b,raw[a:b]
+          a,b,opening=cut(old)
+          _,_,new=cut(source[spot])
+          g.need(b'data-src="../../media/oarai_onuki-hero-muted.mp4"' in new and b'queueVideo' in new and b'video.playbackRate=0.5' in new and b'class="oarai_onuki-opening"' in new,'Invalid new overlay')
+          if opening!=new:
+              g.need(b'<video' not in opening,'Unexpected existing video')
+          stage[spot]=old[:a]+new+old[b:]
+          c,d,_=cut(stage[spot])
+          g.need(old[:a]==stage[spot][:c] and old[b:]==stage[spot][d:],'Non-opening bytes changed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'oarai-onuki-release',before,stage)
+          g.need(read_guide()==guide_before,'Guide changed during preparation')
+          print('PASS: three paths only; guide not written; forecast body unchanged; verified media; no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          def guarded_gate():
+              gate()
+              g.need(read_guide()==guide_before,'Guide changed during release')
+          g.transaction(g.Store,g.public,before,stage,guarded_gate)
+          print('PASS: three-path release and unchanged guide verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oarai-onuki-public-backup
+          path: |
+            ${{ runner.temp }}/oarai-onuki-release/backup/
+            ${{ runner.temp }}/oarai-onuki-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

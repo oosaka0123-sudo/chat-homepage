@@ -1,0 +1,112 @@
+name: Kanto Yuigahama forecast-only guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main workflow run ID
+        required: true
+        type: string
+      publish:
+        description: Allow the three-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only Yuigahama overlays
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          assets=('media/yuigahama-forecast-hero.mp4','media/yuigahama-forecast-poster.jpg')
+          spot='spots/yuigahama/index.html'
+          guide='guides/yuigahama/index.html'
+          g.FILES=assets+(spot,)
+          g.GUIDES=assets
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(run,sha,True)
+          stage={rel:source[rel] for rel in assets}
+          for rel,digest in zip(assets,('f4de501e30cf03c1b5c27664ea20ff28ebad4187ba6d69923adbc4b7d86b39da','6f717d296ea33845b8ec25583faee453d9a2292f7e30fd14c1a23c86f206905d')):
+              g.need(g.sha(stage[rel])==digest,'Media hash mismatch: '+rel)
+          def read_guide():
+              from urllib.request import Request,urlopen
+              import time
+              url=g.BASE+guide.removesuffix('index.html')+'?ks_verify='+str(time.time_ns())
+              with urlopen(Request(url,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'}),timeout=30) as response:
+                  raw=response.read()
+              g.need(b'yuigahama-hero-muted.mp4' in raw and b'yuigahama-forecast-hero.mp4' not in raw,'Unexpected guide')
+              return raw
+          guide_before=read_guide()
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing media: '+rel)
+          old=before[spot]
+          g.need(b'<link rel="canonical" href="https://kanto.rss7.net/spots/yuigahama/">' in old,'Wrong live spot')
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<div class="kugenuma-video-hero__advice">'
+          def cut(raw):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected markup anchors')
+              a=raw.index(start);b=raw.index(end,a)
+              return a,b,raw[a:b]
+          a,b,opening=cut(old)
+          _,_,expected=cut(source[spot])
+          new=opening.replace(b'yuigahama-hero-muted.mp4',b'yuigahama-forecast-hero.mp4').replace(b'yuigahama-hero-poster.jpg',b'yuigahama-forecast-poster.jpg')
+          g.need(new==expected,'New opening differs beyond dedicated asset URLs')
+          g.need(b'data-src="../../media/yuigahama-forecast-hero.mp4"' in new and b'queueVideo' in new and b'video.playbackRate=0.5' in new,'Invalid new overlay')
+          stage[spot]=old[:a]+new+old[b:]
+          g.record(Path(os.environ['RUNNER_TEMP'])/'yuigahama-release',before,stage)
+          g.need(read_guide()==guide_before,'Guide changed during preparation')
+          print('PASS: three paths only; forecast opening asset URLs only; guide not written; verified media; no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          def guarded_gate():
+              gate()
+              g.need(read_guide()==guide_before,'Guide changed during release')
+          g.transaction(g.Store,g.public,before,stage,guarded_gate)
+          print('PASS: three-path release and unchanged guide verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yuigahama-public-backup
+          path: |
+            ${{ runner.temp }}/yuigahama-release/backup/
+            ${{ runner.temp }}/yuigahama-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

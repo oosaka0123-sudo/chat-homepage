@@ -1,0 +1,85 @@
+name: Kanto logo cache refresh guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Update only the stylesheet version in existing Kanto HTML
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify CSS and refresh HTML cache keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, re, urllib.request
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          g.FILES=('index.html',)+g.SPOTS+g.GUIDES+tuple(s+'/index.html' for s in ('about','contact','privacy','contact/thanks'))
+          g.GUIDES=()
+          g.need(len(g.FILES)==23 and len(set(g.FILES))==23,'Unexpected page allowlist')
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          marker=b'/* Approved K + wave white brand mark (2026-12-01).'
+          source=m.request('https://raw.githubusercontent.com/'+m.REPO+'/4f20043c02703a7470862b636d28f363fce5f826/prototype/spot-forecast/styles.css')
+          g.need(source.count(marker)==1,'Invalid source logo')
+          suffix=source[source.index(marker):]
+          css=g.public('styles.css')
+          g.need(css.count(marker)==1 and suffix in css,'Approved CSS missing in public')
+          version=g.sha(css)[:12].encode()
+          def gate():
+              g.need(g.public('styles.css')==css,'Live CSS changed')
+              req=urllib.request.Request(g.BASE+'styles.css?v='+version.decode(),headers={'User-Agent':'KS-logo-cache-verification/1.0','Accept-Encoding':'identity'})
+              with urllib.request.urlopen(req,timeout=30) as response:
+                  g.need(response.status==200 and response.read()==css,'New version URL does not serve approved CSS')
+          gate()
+          with g.Store() as store:
+              before=g.snapshot(store)
+          pat=re.compile(rb'(<link rel="stylesheet" href="(?:\.\./)*styles\.css\?v=)([0-9a-f]{12})(")')
+          def patch(old, rel):
+              g.need(old is not None and old.count(b'<span class="brand-mark">KS</span>')==1,'Unexpected brand markup: '+rel)
+              head,sep,body=old.partition(b'</head>')
+              g.need(sep and len(pat.findall(head))==1,'Unexpected CSS link: '+rel)
+              hit=pat.search(head)
+              new=head[:hit.start(2)]+version+head[hit.end(2):]+sep+body
+              g.need(len(new)==len(old) and new[:hit.start(2)]+hit.group(2)+new[hit.end(2):]==old,'Non-version bytes changed: '+rel)
+              return new
+          stage={rel:patch(old,rel) for rel,old in before.items()}
+          g.need(all(patch(stage[x],x)==stage[x] for x in g.FILES),'Idempotence failed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-logo-cache',before,stage)
+          print('PASS: 23 existing pages, CSS version '+version.decode()+', all other bytes unchanged')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: no writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: public page bytes and fresh stylesheet URL verified')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-logo-cache-backup
+          path: |
+            ${{ runner.temp }}/kanto-logo-cache/backup/
+            ${{ runner.temp }}/kanto-logo-cache/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

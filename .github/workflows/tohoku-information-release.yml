@@ -1,0 +1,84 @@
+name: Tohoku information-only release (one-off)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tohoku-domain-bootstrap
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.actor == 'oosaka0123-sudo' && github.ref == 'refs/heads/main' && github.repository == 'oosaka0123-sudo/chat-homepage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Release only reviewed public information files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/a2064b10e461a27aca1d81e955a70518e2dc97aa" --jq .content > "$RUNNER_TEMP/info.b64"
+          python3 - <<'PY'
+          import base64, ftplib, hashlib, io, os, pathlib, ssl, urllib.request, uuid, zipfile
+          base="https://tohoku.rss7.net/"
+          archive=base64.b64decode(pathlib.Path(os.environ["RUNNER_TEMP"],"info.b64").read_bytes())
+          assert hashlib.sha256(archive).hexdigest()=="b311e21c8b3a16242cf0700ff48e2abddf894486f4287b08f24c727778feca27"
+          ids="misawa momoishi shichiri-nagahama taneichi namiita koizumi shobutahama sendai-shinko kitaizumi iwasawa yotsukura miyazawa nishime miyanoura yunohama".split()
+          allowed={"index.html","styles.css","robots.txt"}|{"spots/"+s+"/index.html" for s in ids}
+          with zipfile.ZipFile(io.BytesIO(archive)) as z:
+              assert set(z.namelist())==allowed and len(z.namelist())==18
+              assert sum(i.file_size for i in z.infolist())<250000
+              files={p:z.read(p) for p in allowed}
+          for p,b in files.items():
+              if p.endswith(".html"):
+                  s=b.decode("utf-8")
+                  assert 'content="noindex,nofollow"' in s and '東北サーファーKS' in s and '独自波予報・ランキングは検証中' in s
+                  assert not any(x in s.lower() for x in ("<script","<iframe","<form","google.com/maps","open-meteo.com"))
+          def read(ftp,p):
+              buf=io.BytesIO();ftp.retrbinary("RETR "+p,buf.write);return buf.getvalue()
+          def public(p):
+              req=urllib.request.Request(base+p+"?release="+uuid.uuid4().hex,headers={"Cache-Control":"no-cache"})
+              with urllib.request.urlopen(req,timeout=12) as r:
+                  assert r.status==200 and r.geturl().startswith(base)
+                  return r.read(250001)
+          oldhash="caf33fc3dae8ef1794eb7c317b017520d37913ce6bbb70e7325450c68da9068a"
+          assert hashlib.sha256(public("")).hexdigest()==oldhash,"holding page changed"
+          with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=15) as ftp:
+              ftp.connect("ftp.lolipop.jp",21);ftp.login(os.environ["FTP_USER"],os.environ["FTP_PASSWORD"]);ftp.prot_p()
+              ftp.cwd("/tohoku");assert ftp.pwd().rstrip("/")=="/tohoku"
+              names={p.rsplit("/",1)[-1] for p in ftp.nlst()}-{"",".",".."}
+              lines=[];ftp.retrlines("LIST -a",lines.append)
+              hidden={x.split()[-1] for x in lines if x.strip() and not x.startswith("total ")}-{".",".."}
+              assert names=={"index.html"} and hidden=={"index.html"},"unexpected remote files"
+              old=read(ftp,"index.html");assert hashlib.sha256(old).hexdigest()==oldhash
+              made=[];uploaded=[];temps=[];root_changed=False
+              def put(p,b):
+                  temp=p+".tohoku-"+uuid.uuid4().hex
+                  temps.append(temp);ftp.storbinary("STOR "+temp,io.BytesIO(b))
+                  assert read(ftp,temp)==b
+                  ftp.rename(temp,p);temps.remove(temp)
+              try:
+                  for d in ["spots"]+["spots/"+s for s in ids]:
+                      ftp.mkd(d);made.append(d)
+                  for p in sorted(allowed-{"index.html"}):
+                      put(p,files[p]);uploaded.append(p)
+                  assert read(ftp,"index.html")==old
+                  put("index.html",files["index.html"]);root_changed=True
+                  for p in sorted(allowed):
+                      assert read(ftp,p)==files[p] and public(p)==files[p],p
+                  assert public("")==files["index.html"]
+                  print("TOHOKU_INFORMATION_OK: 18 files, 16 pages plus CSS and robots, HTTPS bytes verified; no forecast release")
+              except Exception:
+                  if root_changed and read(ftp,"index.html")==files["index.html"]:put("index.html",old)
+                  for p in reversed(uploaded):
+                      if read(ftp,p)==files[p]:ftp.delete(p)
+                  for p in temps:
+                      try:ftp.delete(p)
+                      except ftplib.error_perm:pass
+                  for d in reversed(made):
+                      try:ftp.rmd(d)
+                      except ftplib.error_perm:pass
+                  raise
+          PY

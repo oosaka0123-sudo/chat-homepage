@@ -1,0 +1,92 @@
+name: Kanto Ichinomiya mobile framing guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main workflow run ID
+        required: true
+        type: string
+      publish:
+        description: Allow the three-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only Ichinomiya mobile framing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          spot='spots/ichinomiya/index.html'
+          g.FILES=(spot,)
+          g.GUIDES=()
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(run,sha,True)
+          with g.Store() as store:
+              before=g.snapshot(store)
+          old=before[spot]
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<div class="kugenuma-video-hero__advice">'
+          def cut(raw):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected markup anchors')
+              a=raw.index(start);b=raw.index(end,a)
+              return a,b,raw[a:b]
+          a,b,opening=cut(old)
+          _,_,new=cut(source[spot])
+          g.need(b'ichinomiya-hero-muted.mp4' in opening and b'ichinomiya-hero-muted.mp4' in new,'Unexpected video')
+          g.need(b'object-fit:contain' in new and b'ichinomiya-mobile-poster' in new,'Missing portrait framing')
+          g.need(b'queueVideo' in new and b'video.playbackRate=0.5' in new,'Video controls changed')
+          stage={spot:old[:a]+new+old[b:]}
+          c,d,_=cut(stage[spot])
+          g.need(old[:a]==stage[spot][:c] and old[b:]==stage[spot][d:],'Non-opening bytes changed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'ichinomiya-framing-release',before,stage)
+          print('PASS: single HTML path only; forecast body preserved; existing media reused')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: mobile framing release verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ichinomiya-framing-public-backup
+          path: |
+            ${{ runner.temp }}/ichinomiya-framing-release/backup/
+            ${{ runner.temp }}/ichinomiya-framing-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

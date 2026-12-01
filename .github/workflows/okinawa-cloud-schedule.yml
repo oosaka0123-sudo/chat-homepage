@@ -1,11 +1,19 @@
 name: Okinawa cloud scheduled build and publish
 
 # Cloud-only orchestration. The existing guarded FTPS workflow is unchanged.
-# Manual dispatch is always build-only. Scheduled publication is opt-in.
+# Manual dispatch defaults to build-only. Publication requires an explicit gate.
 on:
   schedule:
     - cron: '10 20,8 * * *'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish verified Okinawa build (main only; requires enable gate)'
+        type: boolean
+        default: false
+  push:
+    branches: [gpt/okinawa-cloud-schedule-20261201]
+    paths: [.github/workflows/okinawa-cloud-schedule.yml]
 
 permissions:
   contents: read
@@ -16,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -100,7 +108,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && vars.OKINAWA_AUTO_PUBLISH_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -125,8 +133,7 @@ jobs:
           PY
           blob="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input blob.json --jq .sha)"
           [[ "$blob" =~ ^[0-9a-f]{40}$ ]]
-          dispatch="$(gh workflow run okinawa-only-publish.yml -R "$GITHUB_REPOSITORY" --ref main -f "bundle_blob=$blob" -f "bundle_sha256=$sha")"
-          run_id="$(printf '%s' "$dispatch" | grep -oE 'runs/[0-9]+' | cut -d/ -f2)"
+          run_id="$(gh api --method POST -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/workflows/okinawa-only-publish.yml/dispatches" -f ref=main -f "inputs[bundle_blob]=$blob" -f "inputs[bundle_sha256]=$sha" --jq .workflow_run_id)"
           [[ "$run_id" =~ ^[0-9]+$ ]]
           echo "Okinawa deploy run: $run_id"
           for i in $(seq 1 120); do

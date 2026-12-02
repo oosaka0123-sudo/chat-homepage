@@ -1,0 +1,138 @@
+name: Kanto menu GUIDE badges guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact merged Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful tree-identical PR build run ID
+        required: true
+        type: string
+      publish:
+        description: Allow menu-only HTML updates (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Add GUIDE links to existing menus only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          import base64
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          spots=tuple(f'spots/{slug}/index.html' for slug in m.SLUGS)
+          guides=tuple(f'guides/{slug}/index.html' for slug in m.SLUGS)
+          g.FILES=('index.html',)+spots+guides+('about/index.html','contact/index.html','privacy/index.html','contact/thanks/index.html')
+          g.GUIDES=()
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def relevant(ref):
+              raw=base64.b64decode(m.api('contents/scripts/build_pages_site.php?ref='+ref)['content'])
+              blocks=[]
+              for start,end in ((b'function menuGuideBadgeStyles(',b'function contextItem('),):
+                  a=raw.index(start);b=raw.index(end,a);blocks.append(raw[a:b])
+              blocks.extend(l for l in raw.splitlines() if b'menuGuideBadgeStyles() . ' in l)
+              return blocks
+          def gate():
+              current=m.api('commits/main')['sha']
+              if current==sha:return
+              diff=m.api('compare/'+sha+'...'+current)
+              g.need(diff['status']=='ahead' and diff['behind_by']==0 and diff['merge_base_commit']['sha']==sha,'Source is not ancestor of main')
+              g.need(relevant(current)==relevant(sha),'Menu source changed')
+          gate()
+          pr=m.api('pulls/109')
+          ri=m.api('actions/runs/'+run)
+          g.need(pr['merged'] and pr['merge_commit_sha']==sha and pr['base']['ref']=='main' and pr['head']['sha']==ri['head_sha'],'Unexpected source PR')
+          g.need(ri['conclusion']=='success' and ri['status']=='completed' and ri['event']=='pull_request' and ri['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','CI not successful')
+          g.need(m.api('commits/'+ri['head_sha'])['commit']['tree']['sha']==m.api('commits/'+sha)['commit']['tree']['sha'],'Source tree mismatch')
+          menu_re=re.compile(rb'<nav class="site-menu" id="site-menu"[^>]*>[\s\S]*?</nav>')
+          group_re=re.compile(rb'(<div class="menu-spot-group"[^>]*><p class="menu-group-label">[^<]*</p>)([\s\S]*?)(</div><div class="menu-info-group")')
+          css_re=re.compile(rb'<style id="ks-menu-guide-styles">[\s\S]*?</style>')
+          row_re=re.compile(rb'<div class="menu-spot-row">(<a class="menu-forecast-link" href="[^"]+"[^>]*>[^<]+</a>)(<a class="menu-guide-badge" href="[^"]+" aria-label="[^"]+">GUIDE</a>)</div>')
+          anchor_re=re.compile(rb'<a href="([^"]+)"[^>]*>[^<]+</a>')
+          def one(rx,raw):
+              matches=list(rx.finditer(raw))
+              g.need(len(matches)==1,'Expected unique menu/style/group')
+              return matches[0]
+          with m.source_artifact(ri) as archive:
+              source={rel:m.extract_member(archive,rel) for rel in g.FILES}
+          style=one(css_re,source['index.html']).group()
+          g.need(b'#ef977d' in style and b'min-height:44px' in style and b'.menu-guide-badge' in style,'Invalid menu CSS')
+          with g.Store() as store:
+              before=g.snapshot(store)
+          stage={}
+          for rel,old in before.items():
+              g.need(old is not None and old.count(b'</head>')==1,'Missing live HTML: '+rel)
+              gen=source[rel]
+              g.need(one(css_re,gen).group()==style,'Inconsistent generated styles')
+              om=one(menu_re,old);gm=one(menu_re,gen)
+              og=one(group_re,om.group());gg=one(group_re,gm.group())
+              rows=list(row_re.finditer(gg.group(2)))
+              g.need(len(rows)==9 and row_re.sub(b'',gg.group(2)).strip()==b'','Generated rows invalid: '+rel)
+              if b'ks-menu-guide-styles' in old:
+                  g.need(one(css_re,old).group()==style and len(row_re.findall(og.group(2)))==9,'Partial prior release')
+                  stage[rel]=old
+                  continue
+              live=list(anchor_re.finditer(og.group(2)))
+              g.need(len(live)==9 and anchor_re.sub(b'',og.group(2)).strip()==b'','Unexpected live spot menu: '+rel)
+              new_rows=[]
+              for slug,link,row in zip(m.SLUGS,live,rows):
+                  forecast=row.group(1).replace(b' class="menu-forecast-link"',b'',1)
+                  def neutral(raw):return raw.replace(b' aria-current="page"',b'')
+                  g.need(neutral(forecast)==neutral(link.group()),'Existing forecast anchor differs: '+rel+' '+slug)
+                  href=link.group(1)
+                  g.need(href.endswith(('spots/'+slug+'/').encode()),'Wrong forecast href')
+                  guide_href=href.replace(b'spots/',b'guides/',1)
+                  g.need(b'href="'+guide_href+b'"' in row.group(2),'Wrong guide href')
+                  new_rows.append(b'<div class="menu-spot-row">'+link.group().replace(b'<a href=',b'<a class="menu-forecast-link" href=',1)+row.group(2)+b'</div>')
+              new_group=og.group(1)+b'\n'.join(new_rows)+og.group(3)
+              new_menu=om.group()[:og.start()]+new_group+om.group()[og.end():]
+              out=old[:om.start()]+new_menu+old[om.end():]
+              out=out.replace(b'</head>',style+b'\n</head>',1)
+              g.need(out.replace(style+b'\n',b'',1).replace(new_menu,om.group(),1)==old,'Non-menu bytes changed')
+              stage[rel]=out
+          g.record(Path(os.environ['RUNNER_TEMP'])/'menu-guide-release',before,stage)
+          print('PASS: 23 HTML menus only; existing forecast links and all non-menu bytes preserved')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: all menu GUIDE buttons published and verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: menu-guide-public-backup
+          path: |
+            ${{ runner.temp }}/menu-guide-release/backup/
+            ${{ runner.temp }}/menu-guide-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

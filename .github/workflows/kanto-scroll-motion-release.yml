@@ -1,0 +1,96 @@
+name: Kanto shared motion and favicon guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current Kanto main commit (reviewed)
+        required: true
+        type: string
+      publish:
+        description: Publish only common assets and HTML head tags
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded common effects release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, re
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          g.need(re.fullmatch(r'[0-9a-f]{40}',sha) is not None,'Invalid source SHA')
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          assets=('favicon.svg','ks-scroll-motion-v1.css','ks-scroll-motion-v1.js')
+          pages=('index.html',)+g.SPOTS+g.GUIDES+tuple(s+'/index.html' for s in ('about','contact','privacy','contact/thanks'))+('404.html',)
+          g.FILES=assets+pages
+          g.GUIDES=assets
+          g.need(len(pages)==24 and len(set(g.FILES))==27,'Unexpected allowlist')
+          tag=b'<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg"><link rel="stylesheet" href="/ks-scroll-motion-v1.css"><script defer src="/ks-scroll-motion-v1.js"></script>'
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Kanto source main moved')
+          gate()
+          source='https://raw.githubusercontent.com/'+m.REPO+'/'+sha+'/'
+          generator=m.request(source+'scripts/build_pages_site.php')
+          g.need(generator.count(tag)==3,'Source builder does not include exact reviewed head tags')
+          stage={rel:m.request(source+'prototype/spot-forecast/'+rel) for rel in assets}
+          g.need(b'<svg' in stage[assets[0]] and b'#082331' in stage[assets[0]],'Invalid favicon')
+          g.need(b'height:4px' in stage[assets[1]] and b'--wave' in stage[assets[1]],'Invalid progress bar')
+          g.need(b'duration:500' in stage[assets[2]] and b'15px' in stage[assets[2]] and b'IntersectionObserver' in stage[assets[2]],'Invalid motion asset')
+          with g.Store() as store:
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing asset: '+rel)
+          for rel in pages:
+              old=before[rel]
+              g.need(old is not None and old.count(b'<meta charset="utf-8">')==1,'Missing unique head anchor: '+rel)
+              head,sep,body=old.partition(b'</head>')
+              g.need(sep and b'<head>' in head,'Invalid HTML head: '+rel)
+              if tag in head:
+                  g.need(head.count(tag)==1,'Duplicate tags: '+rel)
+                  stage[rel]=old
+              else:
+                  g.need(not re.search(rb'<link\b[^>]*\brel=["\x27](?:shortcut )?icon["\x27]',head,re.I) and b'ks-scroll-motion-v1' not in head,'Conflicting existing head assets: '+rel)
+                  anchor=b'<meta charset="utf-8">'
+                  stage[rel]=head.replace(anchor,anchor+tag,1)+sep+body
+                  g.need(stage[rel].replace(tag,b'',1)==old,'Non-head bytes changed: '+rel)
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-motion',before,stage)
+          print('PASS: 24 pages, 3 shared assets, all existing content preserved; no forecast API calls')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: all 27 allowlisted public/FTPS paths verified')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-scroll-motion-backup
+          path: |
+            ${{ runner.temp }}/kanto-motion/backup/
+            ${{ runner.temp }}/kanto-motion/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

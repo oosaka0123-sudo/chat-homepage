@@ -1,0 +1,105 @@
+name: Kanto nine guide card neon guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact merged Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful tree-identical PR build run ID
+        required: true
+        type: string
+      publish:
+        description: Allow nine guide HTML CSS-only release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only guide card decorations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          import base64
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          g.FILES=tuple(f'guides/{slug}/index.html' for slug in m.SLUGS)
+          g.GUIDES=()
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          pr=m.api('pulls/105')
+          ri=m.api('actions/runs/'+run)
+          g.need(pr['merged'] and pr['merge_commit_sha']==sha and pr['base']['ref']=='main' and pr['head']['sha']==ri['head_sha'],'Unexpected source PR')
+          g.need(ri['conclusion']=='success' and ri['status']=='completed' and ri['event']=='pull_request' and ri['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','CI not successful')
+          g.need(m.api('commits/'+ri['head_sha'])['commit']['tree']['sha']==m.api('commits/'+sha)['commit']['tree']['sha'],'Source tree mismatch')
+          css_path='prototype/spot-forecast/guide-pages.css'
+          def read_css(ref):
+              response=m.api('contents/'+css_path+'?ref='+ref)
+              g.need(response['encoding']=='base64','Unexpected source encoding')
+              return base64.b64decode(response['content'])
+          old_css=read_css(pr['base']['sha']).rstrip()
+          css=read_css(sha)
+          marker=b'/* From Uiverse.io by bhaveshxrawat'
+          g.need(css.startswith(old_css+b'\n\n'+marker) and css.count(marker)==1,'Not append-only CSS')
+          patch=css[len(old_css):]
+          g.need(b'ks-guide-neon-rotate 3s linear infinite' in patch and b'inset:3px' in patch and b'prefers-reduced-motion:reduce' in patch and b'</style' not in patch.lower(),'Invalid decoration')
+          with g.Store() as store:
+              before=g.snapshot(store)
+          stage={}
+          for rel,old in before.items():
+              tag=b'<style id="ks-guide-styles">'
+              g.need(old.count(tag)==1 and b'ks-guide-cards' in old,'Guide CSS missing: '+rel)
+              a=old.index(tag)+len(tag)
+              b=old.index(b'</style>',a)
+              live=old[a:b]
+              if marker in live:
+                  g.need(live.endswith(patch),'Unexpected existing decoration: '+rel)
+                  stage[rel]=old
+              else:
+                  stage[rel]=old[:b]+patch+old[b:]
+                  g.need(stage[rel][:b]==old[:b] and stage[rel][b+len(patch):]==old[b:],'Non-CSS bytes changed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'guide-neon-release',before,stage)
+          print('PASS: nine guide HTML files only; append scoped CSS; existing text, links, overlays and forecast data preserved')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: nine guide decorations published and verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guide-neon-public-backup
+          path: |
+            ${{ runner.temp }}/guide-neon-release/backup/
+            ${{ runner.temp }}/guide-neon-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

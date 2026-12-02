@@ -56,7 +56,16 @@ jobs:
           g.GUIDES=assets
           g.need(len(pages)==24 and len(set(g.FILES))==26,'Unexpected allowlist')
           def gate():
-              g.need(m.api('commits/main')['sha']==sha,'Kanto source main moved')
+              current=m.api('commits/main')['sha']
+              if current==sha:
+                  return
+              diff=m.api('compare/'+sha+'...'+current)
+              g.need(diff['status']=='ahead' and diff['behind_by']==0,'Source history changed')
+              for rel in assets:
+                  path='prototype/spot-forecast/'+rel
+                  g.need(m.api('contents/'+path+'?ref='+current)['sha']==m.api('contents/'+path+'?ref='+sha)['sha'],'Scroll source changed: '+rel)
+              path='scripts/build_pages_site.php'
+              g.need(m.api('contents/'+path+'?ref='+current)['sha']==m.api('contents/'+path+'?ref='+sha)['sha'],'Page generator changed')
           gate()
           ri=m.api('actions/runs/'+run)
           g.need(ri['head_sha']==sha and ri['conclusion']=='success' and ri['status']=='completed' and ri['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','Source CI not successful')

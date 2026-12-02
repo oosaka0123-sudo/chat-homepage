@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Exact current Kanto main commit (reviewed)
+        description: Reviewed Kanto main commit
         required: true
         type: string
       publish:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Guarded common effects release
+      - name: Guarded consolidated scroll effects and favicon
         env:
           GH_TOKEN: ${{ github.token }}
           FTP_USER: ${{ secrets.CHAT_FTP_USER }}
@@ -44,41 +44,54 @@ jobs:
           sha=os.environ['SOURCE_SHA']
           g.need(re.fullmatch(r'[0-9a-f]{40}',sha) is not None,'Invalid source SHA')
           g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
-          assets=('favicon.svg','ks-scroll-motion-v1.css','ks-scroll-motion-v1.js')
+          assets=('favicon.svg','scroll-effects.css','scroll-effects.js')
           pages=('index.html',)+g.SPOTS+g.GUIDES+tuple(s+'/index.html' for s in ('about','contact','privacy','contact/thanks'))+('404.html',)
           g.FILES=assets+pages
           g.GUIDES=assets
           g.need(len(pages)==24 and len(set(g.FILES))==27,'Unexpected allowlist')
-          tag=b'<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg"><link rel="stylesheet" href="/ks-scroll-motion-v1.css"><script defer src="/ks-scroll-motion-v1.js"></script>'
-          def gate():
-              g.need(m.api('commits/main')['sha']==sha,'Kanto source main moved')
-          gate()
-          source='https://raw.githubusercontent.com/'+m.REPO+'/'+sha+'/'
-          generator=m.request(source+'scripts/build_pages_site.php')
-          g.need(generator.count(tag)==3,'Source builder does not include exact reviewed head tags')
-          stage={rel:m.request(source+'prototype/spot-forecast/'+rel) for rel in assets}
+          prefix='https://raw.githubusercontent.com/'+m.REPO+'/'
+          def asset(ref,rel):
+              return m.request(prefix+ref+'/prototype/spot-forecast/'+rel)
+          stage={rel:asset(sha,rel) for rel in assets}
+          old_assets={rel:asset('9b4e46d667c4b8c30702037ab5ff572d08ce7bff',rel) for rel in assets[1:]}
+          icon=b'<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">'
+          def tag_for(files):
+              css,js=(g.sha(files[rel])[:12] for rel in assets[1:])
+              return ('<link rel="stylesheet" href="/scroll-effects.css?v='+css+'"><script defer src="/scroll-effects.js?v='+js+'"></script>').encode()
+          tag=tag_for(stage)
+          oldtag=tag_for(old_assets)
           g.need(b'<svg' in stage[assets[0]] and b'#082331' in stage[assets[0]],'Invalid favicon')
-          g.need(b'height:4px' in stage[assets[1]] and b'--wave' in stage[assets[1]],'Invalid progress bar')
-          g.need(b'duration:500' in stage[assets[2]] and b'15px' in stage[assets[2]] and b'IntersectionObserver' in stage[assets[2]],'Invalid motion asset')
+          g.need(b'height: 4px' in stage[assets[1]] and b'ks-motion-ready' in stage[assets[1]],'Invalid progress or legacy guard')
+          g.need(b'duration: 500' in stage[assets[2]] and b'0 15px' in stage[assets[2]] and b'Math.min(index, 3) * 55' in stage[assets[2]],'Invalid motion JS')
+          def gate():
+              current=m.api('commits/main')['sha']
+              for rel in assets:
+                  g.need(asset(current,rel)==stage[rel],'Reviewed shared asset changed on main: '+rel)
+              generator=m.request(prefix+current+'/scripts/build_pages_site.php')
+              g.need(generator.count(icon)==3 and b"['scroll-effects.css', 'scroll-effects.js', 'favicon.svg']" in generator and b'/scroll-effects.css?v=' in generator and b'/scroll-effects.js?v=' in generator and b'ks-scroll-motion-v1' not in generator,'Current generator differs from reviewed integration')
+          gate()
           with g.Store() as store:
               before=g.snapshot(store)
           for rel in assets:
-              g.need(before[rel] in (None,stage[rel]),'Unexpected existing asset: '+rel)
+              g.need(before[rel] in (None,stage[rel],old_assets.get(rel)),'Unexpected existing asset: '+rel)
           for rel in pages:
               old=before[rel]
-              g.need(old is not None and old.count(b'<meta charset="utf-8">')==1,'Missing unique head anchor: '+rel)
+              g.need(old is not None and old.count(b'</head>')==1,'Missing unique head: '+rel)
               head,sep,body=old.partition(b'</head>')
-              g.need(sep and b'<head>' in head,'Invalid HTML head: '+rel)
-              if tag in head:
-                  g.need(head.count(tag)==1,'Duplicate tags: '+rel)
+              g.need(b'<head>' in head and head.count(b'<meta charset="utf-8">')==1,'Invalid HTML head: '+rel)
+              g.need(head.count(icon)<=1 and head.count(tag)<=1 and head.count(oldtag)<=1,'Duplicate tags: '+rel)
+              # Only strip an exact known prior tag; never rewrite the rest of the HTML.
+              clean=head.replace(oldtag,b'',1).replace(tag,b'',1).replace(icon,b'',1)
+              g.need(b'scroll-effects.' not in clean and b'ks-scroll-motion' not in clean and not re.search(rb'<link\b[^>]*\brel=["\x27](?:shortcut )?icon["\x27]',clean,re.I),'Conflicting unknown head assets: '+rel)
+              if icon in head and tag in head and oldtag not in head:
                   stage[rel]=old
               else:
-                  g.need(not re.search(rb'<link\b[^>]*\brel=["\x27](?:shortcut )?icon["\x27]',head,re.I) and b'ks-scroll-motion-v1' not in head,'Conflicting existing head assets: '+rel)
-                  anchor=b'<meta charset="utf-8">'
-                  stage[rel]=head.replace(anchor,anchor+tag,1)+sep+body
-                  g.need(stage[rel].replace(tag,b'',1)==old,'Non-head bytes changed: '+rel)
+                  new=clean.replace(b'<meta charset="utf-8">',b'<meta charset="utf-8">'+icon,1)+tag
+                  g.need(new.replace(tag,b'',1).replace(icon,b'',1)==clean,'Head preservation failed: '+rel)
+                  stage[rel]=new+sep+body
+                  g.need(stage[rel].partition(b'</head>')[2]==body,'Body changed: '+rel)
           g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-motion',before,stage)
-          print('PASS: 24 pages, 3 shared assets, all existing content preserved; no forecast API calls')
+          print('PASS: 24 pages and 3 shared assets; one shared animation implementation; existing body and all unrelated files preserved')
           if os.environ['PUBLISH']!='true':
               print('DRY RUN: zero writes');sys.exit(0)
           g.transaction(g.Store,g.public,before,stage,gate)

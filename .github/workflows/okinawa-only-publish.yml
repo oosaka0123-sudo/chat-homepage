@@ -58,6 +58,13 @@ jobs:
           with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
               members = bundle.infolist()
               files = {item.filename for item in members}
+              media = {"media/okinawa-hero-muted.mp4":"201aaefc99f42268528f6cf5e817b37a970c1753746d2d5c29d71213584e62f0","media/okinawa-hero-poster.jpg":"6ef9279d23e05e393c981ba961b19bceec437c81c9e25b92acfbe4ae519a6601"}
+              home = bundle.read("index.html")
+              if b'class="os-home-video"' in home:
+                  for name, digest in media.items():
+                      if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
+                          raise SystemExit(f"Unapproved Okinawa hero media: {name}")
+                  public_files |= set(media)
               if files != public_files or len(members) != len(public_files):
                   raise SystemExit("Okinawa archive contains an unexpected file list.")
               if sum(item.file_size for item in members) > 25_000_000:
@@ -130,6 +137,10 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$FTP_USER" ] && [ -n "$LFTP_PASSWORD" ]
+          media_command=""
+          if [ -d okinawa-public/media ]; then
+            media_command='mirror -R --parallel=1 "okinawa-public/media" "/okinawa/media"'
+          fi
           lftp <<EOF
           set cmd:fail-exit yes
           set net:max-retries 2
@@ -140,6 +151,7 @@ jobs:
           set ssl:verify-certificate true
           set ssl:check-hostname true
           open --env-password -u "$FTP_USER" "ftp://ftp.lolipop.jp"
+          $media_command
           mirror -R --parallel=1 "okinawa-public" "/okinawa"
           bye
           EOF
@@ -174,5 +186,8 @@ jobs:
           for spot in sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo; do
             files+=("data/$spot.json" "spots/$spot/index.html")
           done
+          if [ -d okinawa-public/media ]; then
+            files+=("media/okinawa-hero-muted.mp4" "media/okinawa-hero-poster.jpg")
+          fi
           for file in "${files[@]}"; do verify_file "$file"; done
           echo "All ${#files[@]} Okinawa public files verified byte-for-byte."

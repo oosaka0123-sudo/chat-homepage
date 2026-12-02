@@ -45,7 +45,7 @@ def main():
     sample=b'<head><meta content="noindex,nofollow"><link href="kyushu.css"></head><body>unchanged</body>'
     assert patch(sample)==sample.replace(b"</head>",LINK+b"</head>",1)
     assert patch(patch(sample))==patch(sample)
-    assert b"height:4px" in ASSETS["assets/ks-scroll-20261202.css"]
+    assert b"height:3px" in ASSETS["assets/ks-scroll-20261202.css"]
     assert b"duration:500" in ASSETS["assets/ks-scroll-20261202.js"]
     if args.check_only: print("PASS: 18 pages, head-only patch, two scroll assets");return
     if os.environ.get("CONFIRM_KYUSHU")!="kyushu.rss7.net": raise ValueError("wrong target")
@@ -58,13 +58,22 @@ def main():
             if public(p)!=raw: raise ValueError("public/FTPS mismatch: "+p)
             dest=backup/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
         new={p:patch(raw) for p,raw in old.items()}
+        css_path="assets/ks-scroll-20261202.css"
+        prior_css=ASSETS[css_path].replace(b"height:3px",b"height:4px",1)
+        css_changed=False
         for p,raw in ASSETS.items():
             existing=optional(ftp,p)
-            if existing is not None and existing!=raw: raise ValueError("asset name collision")
+            if existing is not None and existing!=raw:
+                if p!=css_path or existing!=prior_css or public(p)!=existing: raise ValueError("asset name collision")
+                dest=backup/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(existing)
         changed=[]
         try:
             for p,raw in ASSETS.items():
-                if optional(ftp,p) is None: put(ftp,p,raw)
+                existing=optional(ftp,p)
+                if existing is None: put(ftp,p,raw)
+                elif p==css_path and existing==prior_css:
+                    css_changed=True;put(ftp,p,raw)
+                elif existing!=raw: raise ValueError("concurrent asset change")
                 if public(p)!=raw: raise ValueError("asset HTTPS mismatch: "+p)
             for p,raw in new.items():
                 if read(ftp,p)!=old[p]: raise ValueError("concurrent change: "+p)
@@ -74,6 +83,7 @@ def main():
                 if public(p)!=raw: raise ValueError("HTML HTTPS mismatch: "+p)
                 print("VERIFIED",p,flush=True)
         except Exception:
+            if css_changed and optional(ftp,css_path)==ASSETS[css_path]: put(ftp,css_path,prior_css)
             for p in reversed(changed):
                 if optional(ftp,p)==new[p]: put(ftp,p,old[p])
             raise

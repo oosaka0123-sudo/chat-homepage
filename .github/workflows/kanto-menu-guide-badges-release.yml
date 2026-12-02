@@ -71,7 +71,7 @@ jobs:
           pr=m.api('pulls/109')
           ri=m.api('actions/runs/'+run)
           g.need(pr['merged'] and pr['merge_commit_sha']==sha and pr['base']['ref']=='main' and pr['head']['sha']==ri['head_sha'],'Unexpected source PR')
-          g.need(ri['conclusion']=='success' and ri['status']=='completed' and ri['event']=='pull_request' and ri['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','CI not successful')
+          g.need(ri['conclusion']=='success' and ri['status']=='completed' and ri['event']=='pull_request' and ri['path'].split('@')[0] in ('.github/workflows/deploy-pages.yml','.github/workflows/verify-menu-html.yml'),'CI not successful')
           g.need(m.api('commits/'+ri['head_sha'])['commit']['tree']['sha']==m.api('commits/'+sha)['commit']['tree']['sha'],'Source tree mismatch')
           menu_re=re.compile(rb'<nav class="site-menu" id="site-menu"[^>]*>[\s\S]*?</nav>')
           group_re=re.compile(rb'(<div class="menu-spot-group"[^>]*><p class="menu-group-label">[^<]*</p>)([\s\S]*?)(</div><div class="menu-info-group")')

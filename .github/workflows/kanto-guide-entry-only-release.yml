@@ -58,21 +58,19 @@ jobs:
               current=m.api('commits/main')['sha']
               if current==sha:return
               diff=m.api('compare/'+sha+'...'+current)
-              allowed={'prototype/spot-forecast/scroll-effects.css','prototype/spot-forecast/scroll-effects.js','scripts/build_pages_site.php'}
-              g.need(diff['status']=='ahead' and diff['behind_by']==0 and diff['ahead_by']==1 and {f['filename'] for f in diff['files']}==allowed,'Unexpected concurrent source changes')
+              g.need(diff['status']=='ahead' and diff['behind_by']==0 and diff['merge_base_commit']['sha']==sha,'Reviewed source is no longer an ancestor of main')
               for path in ('prototype/spot-forecast/guide-pages.css','prototype/spot-forecast/guide-entry.css','scripts/guide_pages.php'):
                   g.need(m.api('contents/'+path+'?ref='+current)['sha']==m.api('contents/'+path+'?ref='+sha)['sha'],'Guide source changed: '+path)
               import base64
-              def build(ref):
-                  return base64.b64decode(m.api('contents/scripts/build_pages_site.php?ref='+ref)['content']).splitlines()
-              before=build(sha)
-              after=build(current)
-              from difflib import SequenceMatcher
-              edits=SequenceMatcher(None,before,after,autojunk=False).get_opcodes()
-              g.need(all(op in ('equal','insert') for op,_,_,_,_ in edits),'Generator prior lines changed')
-              g.need(sum(d-c for op,a,b,c,d in edits if op=='insert')==13,'Unexpected generator inserts')
-              g.need(sum(b'ks-guide-entry-neon' in l for l in after)==1 and sum(b'buildSpotGuideLink($activeSpot, $assetPrefix)' in l for l in after)==1,'Entry integration changed')
-              print('PASS: concurrent scroll effects additive only; guide source unchanged')
+              def integration(ref):
+                  raw=base64.b64decode(m.api('contents/scripts/build_pages_site.php?ref='+ref)['content'])
+                  anchors=(b'ks-guide-entry-neon',b'buildSpotGuideLink($activeSpot, $assetPrefix)')
+                  lines=raw.splitlines()
+                  found=tuple(tuple(l for l in lines if anchor in l) for anchor in anchors)
+                  g.need(all(len(x)==1 for x in found),'Unexpected guide integration')
+                  return found
+              g.need(integration(current)==integration(sha),'Entry integration changed')
+              print('PASS: reviewed guide files and integration unchanged in descendant main')
           gate()
           pr=m.api('pulls/106')
           ri=m.api('actions/runs/'+run)

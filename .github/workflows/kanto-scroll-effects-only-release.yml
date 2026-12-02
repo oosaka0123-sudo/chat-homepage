@@ -1,0 +1,105 @@
+name: Kanto scroll effects only guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Reviewed Kanto main commit
+        required: true
+        type: string
+      source_run:
+        description: Successful Pages build run
+        required: true
+        type: string
+      publish:
+        description: Allow limited asset and head-only release
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded scroll effects release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          g.need(re.fullmatch(r'[0-9a-f]{40}',sha) and run.isdecimal(),'Invalid source identity')
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          assets=('scroll-effects.css','scroll-effects.js')
+          pages=('index.html',)+g.SPOTS+g.GUIDES+tuple(s+'/index.html' for s in ('about','contact','privacy','contact/thanks'))+('404.html',)
+          g.FILES=assets+pages
+          g.GUIDES=assets
+          g.need(len(pages)==24 and len(set(g.FILES))==26,'Unexpected allowlist')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Kanto source main moved')
+          gate()
+          ri=m.api('actions/runs/'+run)
+          g.need(ri['head_sha']==sha and ri['conclusion']=='success' and ri['status']=='completed' and ri['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','Source CI not successful')
+          stage={}
+          with m.source_artifact(ri) as archive:
+              for rel in assets:
+                  stage[rel]=m.extract_member(archive,rel)
+              css,js=(hashlib.sha256(stage[rel]).hexdigest()[:12] for rel in assets)
+              tag=('<link rel="stylesheet" href="/scroll-effects.css?v='+css+'"><script defer src="/scroll-effects.js?v='+js+'"></script>').encode()
+              for rel in pages:
+                  generated=m.extract_member(archive,rel)
+                  g.need(generated.count(tag)==1,'Generated head assets missing or duplicated: '+rel)
+          g.need(b'height: 4px' in stage[assets[0]] and b'--wave' in stage[assets[0]],'Invalid progress CSS')
+          g.need(b'duration: 500' in stage[assets[1]] and b'0 15px' in stage[assets[1]] and b'IntersectionObserver' in stage[assets[1]],'Invalid motion JS')
+          with g.Store() as store:
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing asset: '+rel)
+          for rel in pages:
+              old=before[rel]
+              g.need(old is not None and old.count(b'</head>')==1,'Missing unique head: '+rel)
+              head,sep,body=old.partition(b'</head>')
+              if tag in head:
+                  g.need(head.count(tag)==1,'Duplicate tags: '+rel)
+                  stage[rel]=old
+              else:
+                  g.need(b'scroll-effects.' not in head and b'ks-scroll-motion' not in head,'Conflicting existing scroll assets: '+rel)
+                  stage[rel]=head+tag+b'\n'+sep+body
+                  g.need(stage[rel].replace(tag+b'\n',b'',1)==old,'Non-head bytes changed: '+rel)
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-scroll-effects',before,stage)
+          print('PASS: 24 pages, 2 shared assets, every existing non-head byte preserved')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: all 26 allowlisted public/FTPS paths verified')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-scroll-effects-backup
+          path: |
+            ${{ runner.temp }}/kanto-scroll-effects/backup/
+            ${{ runner.temp }}/kanto-scroll-effects/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

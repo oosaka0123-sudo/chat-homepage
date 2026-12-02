@@ -1,0 +1,129 @@
+name: Kanto guide entry only guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact merged Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful tree-identical PR build run ID
+        required: true
+        type: string
+      publish:
+        description: Allow eighteen HTML scope correction (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore guide internals and decorate entry links only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          import base64
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          guides=tuple(f'guides/{slug}/index.html' for slug in m.SLUGS)
+          spots=tuple(f'spots/{slug}/index.html' for slug in m.SLUGS)
+          g.FILES=guides+spots
+          g.GUIDES=()
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          pr=m.api('pulls/106')
+          ri=m.api('actions/runs/'+run)
+          g.need(pr['merged'] and pr['merge_commit_sha']==sha and pr['base']['ref']=='main' and pr['head']['sha']==ri['head_sha'],'Unexpected source PR')
+          g.need(ri['conclusion']=='success' and ri['status']=='completed' and ri['event']=='pull_request' and ri['path'].split('@')[0]=='.github/workflows/deploy-pages.yml','CI not successful')
+          g.need(m.api('commits/'+ri['head_sha'])['commit']['tree']['sha']==m.api('commits/'+sha)['commit']['tree']['sha'],'Source tree mismatch')
+          def read_file(path,ref):
+              response=m.api('contents/'+path+'?ref='+ref)
+              g.need(response['encoding']=='base64','Unexpected source encoding')
+              return base64.b64decode(response['content'])
+          css_path='prototype/spot-forecast/guide-pages.css'
+          prior=read_file(css_path,pr['base']['sha'])
+          restored=read_file(css_path,sha)
+          marker=b'/* From Uiverse.io by bhaveshxrawat'
+          g.need(prior.startswith(restored.rstrip()+b'\n\n'+marker),'Unexpected old decoration')
+          patch=prior[len(restored.rstrip()):]
+          css=read_file('prototype/spot-forecast/guide-entry.css',sha)
+          g.need(b'ks-entry-neon-turn 3s linear infinite' in css and b'padding:2px' in css and b'</style' not in css.lower() and b'.ks-guide-cards' not in css,'Invalid entry CSS')
+          style=b'<style id="ks-guide-entry-neon">'+css+b'</style>'
+          with m.source_artifact(ri) as archive:
+              for rel,slug in zip(spots,m.SLUGS):
+                  generated=m.extract_member(archive,rel)
+                  g.need(style in generated and b'class="ks-guide-entry-card"' in g.guide_link(generated,slug),'Generated entry missing: '+rel)
+              for rel in guides:
+                  generated=m.extract_member(archive,rel)
+                  g.need(marker not in generated and b'ks-guide-entry-card' not in generated,'Generated guide still decorated: '+rel)
+          with g.Store() as store:
+              before=g.snapshot(store)
+          stage={}
+          for rel in guides:
+              old=before[rel]
+              tag=b'<style id="ks-guide-styles">'
+              g.need(old.count(tag)==1,'Guide CSS missing: '+rel)
+              a=old.index(tag)+len(tag)
+              b=old.index(b'</style>',a)
+              live=old[a:b]
+              if marker in live:
+                  g.need(live.endswith(patch) and live.count(marker)==1,'Unexpected guide decoration: '+rel)
+                  stage[rel]=old[:b-len(patch)]+old[b:]
+              else:
+                  stage[rel]=old
+              g.need(marker not in stage[rel],'Guide restoration failed')
+          for rel,slug in zip(spots,m.SLUGS):
+              old=before[rel]
+              nav=g.guide_link(old,slug)
+              if style in old:
+                  g.need(b'class="ks-guide-entry-card"' in nav,'Partial prior release')
+                  stage[rel]=old
+                  continue
+              g.need(b'ks-guide-entry-neon' not in old and b'ks-guide-entry-card' not in old and nav.count(b'<a href=')==1 and old.count(b'</head>')==1,'Unexpected live entry: '+rel)
+              new=nav.replace(b'<a href=',b'<a class="ks-guide-entry-card" href=',1)
+              out=old.replace(nav,new,1).replace(b'</head>',style+b'\n</head>',1)
+              g.need(out.replace(style+b'\n',b'',1).replace(new,nav,1)==old,'Non-entry bytes changed')
+              stage[rel]=out
+          g.record(Path(os.environ['RUNNER_TEMP'])/'guide-entry-release',before,stage)
+          print('PASS: nine guides restored; nine forecast entry cards only; no forecast data or media changed')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: guide entry-only decorations published and verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guide-entry-public-backup
+          path: |
+            ${{ runner.temp }}/guide-entry-release/backup/
+            ${{ runner.temp }}/guide-entry-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

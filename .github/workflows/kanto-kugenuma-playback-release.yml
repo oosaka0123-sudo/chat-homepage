@@ -1,0 +1,118 @@
+name: Kanto Kugenuma guarded playback release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed Kanto main commit
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main Pages run
+        required: true
+        type: string
+      publish:
+        description: Allow scoped FTPS publication
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release Kugenuma-only playback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, re
+          from pathlib import Path
+          sys.path.insert(0, '.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          spot='spots/kugenuma/index.html'
+          poster='media/kugenuma-hero-poster.jpg'
+          g.FILES=(poster,spot)
+          g.GUIDES=(poster,)
+          sha=os.environ['SOURCE_SHA']
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(os.environ['SOURCE_RUN'],sha,True)
+          new=source[spot]
+          g.need(source[poster].startswith(b'\xff\xd8') and len(source[poster])>1000,'Invalid poster')
+          g.need(b'video.defaultPlaybackRate=0.5;video.playbackRate=0.5;' in new and b'class="ks-kugenuma-motion"' in new,'Invalid reviewed playback')
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          g.need(before[poster] in (None,source[poster]),'Unexpected existing poster')
+          old=before[spot]
+          g.need(b'<link rel="canonical" href="https://kanto.rss7.net/spots/kugenuma/">' in old,'Wrong live page')
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<div class="kugenuma-video-hero__advice">'
+          def opening(raw):
+              g.need(raw.count(start)==raw.count(end)==1,'Nonunique hero anchors')
+              a=raw.index(start); b=raw.index(end,a)
+              return a,b,raw[a:b]
+          a,b,old_open=opening(old)
+          _,_,new_open=opening(new)
+          # Replace only the hero opening and add the exact reviewed playback script
+          # immediately before the end of main, leaving current editorial and data untouched.
+          script=re.findall(rb'<script>\(function\(\)\{\s*const hero=document\.querySelector\("\.kugenuma-video-hero"\).*?\}\)\(\);</script>',new,re.S)
+          g.need(len(script)==1,'Missing unique reviewed playback script')
+          script=script[0]
+          g.need(b'data-src="../../media/kugenuma-hero-muted.mp4"' in new_open and b'poster="../../media/kugenuma-hero-poster.jpg"' in new_open,'Wrong reviewed media')
+          if old_open==new_open:
+              g.need(old.count(script)==1,'Existing script mismatch')
+              patched=old
+          else:
+              g.need(b'<source src="../../media/kugenuma-hero-muted.mp4"' in old_open and b'ks-kugenuma-motion' not in old and old.count(b'</main>')==1,'Unexpected live opening')
+              # Refuse any unrelated opening drift by comparing to the prior successful artifact.
+              prior_files=g.FILES
+              try:
+                  g.FILES=(spot,)
+                  prior=g.source_for('46880459682','096849da66735e315afa3278e0db9fa0a9dee6c6',False,historical=True)[spot]
+              finally:
+                  g.FILES=prior_files
+              g.need(opening(prior)[2]==old_open,'Live opening differs from reviewed previous build')
+              # Exact text/body outside the reviewed opening and new script is retained.
+              patched=old[:a]+new_open+old[b:]
+              patched=patched.replace(b'</main>',script+b'\n</main>',1)
+              c,d,_=opening(patched)
+              g.need(patched[:c]==old[:a] and patched[d:].replace(script+b'\n',b'',1)==old[b:],'Non-opening bytes changed')
+          stage={poster:source[poster],spot:patched}
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kugenuma-release',before,stage)
+          print('PASS: Kugenuma HTML opening and playback script plus poster only; current forecast, menu, footer and editorial preserved')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes')
+              sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: two-path public and FTPS verification')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kugenuma-playback-backup
+          path: |
+            ${{ runner.temp }}/kugenuma-release/backup/
+            ${{ runner.temp }}/kugenuma-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

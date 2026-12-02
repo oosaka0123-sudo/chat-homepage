@@ -1,0 +1,104 @@
+name: Kanto surf footer guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Reviewed Kanto main commit
+        required: true
+        type: string
+      publish:
+        description: Publish footer fragment only
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded footer release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys, re, json
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          g.need(re.fullmatch(r'[0-9a-f]{40}',sha) is not None,'Invalid source SHA')
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          g.FILES=('index.html',)+g.SPOTS+g.GUIDES+tuple(s+'/index.html' for s in ('about','contact','privacy','contact/thanks'))
+          g.GUIDES=()
+          g.need(len(g.FILES)==23 and len(set(g.FILES))==23,'Unexpected allowlist')
+          prefix='https://raw.githubusercontent.com/'+m.REPO+'/'
+          def read(ref,rel):
+              return m.request(prefix+ref+'/'+rel)
+          rel='scripts/footer_surf_links.html'
+          fragment=read(sha,rel)
+          start=b'<!-- KS-SURF-FOOTER:START -->'
+          end=b'<!-- KS-SURF-FOOTER:END -->'
+          anchor=b'<nav class="trust-links" aria-label="'+ 'サイト情報'.encode()+b'">'
+          g.need(fragment.startswith(start) and fragment.rstrip().endswith(end) and fragment.count(start)==fragment.count(end)==1,'Invalid fragment markers')
+          g.need(b'<script' not in fragment and b'</footer>' not in fragment,'Unexpected fragment content')
+          def gate():
+              current=m.api('commits/main')['sha']
+              g.need(read(current,rel)==fragment,'Reviewed footer changed on main')
+              builder=read(current,'scripts/build_pages_site.php')
+              g.need(builder.count(b'buildSurfFooterLinks()')==3 and b'footer_surf_links.html' in builder,'Source integration changed')
+              config=json.loads(read(current,'config/representative-spots.json'))
+              wanted={('/guides/'+s['slug']+'/').encode() for s in config['spots']}
+              actual=set(re.findall(rb'href="(/guides/[^"]+)"',fragment))
+              g.need(len(wanted)==9 and actual==wanted,'Guide links mismatch')
+              expected={b'https://kansai.rss7.net/',b'https://kyushu.rss7.net/',b'https://sleague.rss7.net/',b'https://surfboard.rss7.net/',b'https://open-meteo.com/'}
+              g.need(set(re.findall(rb'href="(https://[^"]+)"',fragment))==expected,'External links mismatch')
+          gate()
+          with g.Store() as store:
+              before=g.snapshot(store)
+          stage={}
+          for page,old in before.items():
+              g.need(old is not None and old.count(b'<footer class="site-footer">')==1 and old.count(b'</footer>')==1,'Unexpected footer: '+page)
+              a=old.index(b'<footer class="site-footer">')
+              b=old.index(b'</footer>',a)
+              foot=old[a:b]
+              g.need(foot.count(anchor)==1,'Unexpected footer anchor: '+page)
+              if start in foot or end in foot:
+                  g.need(foot.count(fragment)==1 and foot.count(start)==foot.count(end)==1,'Conflicting existing fragment: '+page)
+                  stage[page]=old
+              else:
+                  new=foot.replace(anchor,fragment+anchor,1)
+                  stage[page]=old[:a]+new+old[b:]
+                  g.need(stage[page].replace(fragment,b'',1)==old,'Non-footer content changed: '+page)
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-surf-footer',before,stage)
+          print('PASS: 23 existing footers, exact reviewed fragment only, all other bytes preserved')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: all 23 reviewed public pages verified')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-surf-footer-backup
+          path: |
+            ${{ runner.temp }}/kanto-surf-footer/backup/
+            ${{ runner.temp }}/kanto-surf-footer/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

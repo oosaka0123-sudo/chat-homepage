@@ -58,6 +58,12 @@ jobs:
           with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
               members = bundle.infolist()
               files = {item.filename for item in members}
+              media = {"media/okinawa-hero-muted.mp4", "media/okinawa-hero-poster.jpg"}
+              homepage = bundle.read("index.html")
+              if b'class="os-home-overlay"' in homepage:
+                  if any(name.encode() not in homepage for name in media):
+                      raise SystemExit("Home overlay media references missing")
+                  public_files |= media
               if files != public_files or len(members) != len(public_files):
                   raise SystemExit("Okinawa archive contains an unexpected file list.")
               if sum(item.file_size for item in members) > 25_000_000:
@@ -174,5 +180,8 @@ jobs:
           for spot in sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo; do
             files+=("data/$spot.json" "spots/$spot/index.html")
           done
+          if grep -q 'class="os-home-overlay"' okinawa-public/index.html; then
+            files+=("media/okinawa-hero-muted.mp4" "media/okinawa-hero-poster.jpg")
+          fi
           for file in "${files[@]}"; do verify_file "$file"; done
           echo "All ${#files[@]} Okinawa public files verified byte-for-byte."

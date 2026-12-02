@@ -75,4 +75,3 @@ if (!document.querySelector('.ks-scroll-progress')) {
     start();
   }
 }
-

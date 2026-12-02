@@ -177,6 +177,13 @@ jobs:
           expected |= {f"data/{s}.json" for s in spots}
           expected |= {f"spots/{s}/index.html" for s in spots}
           actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+          # Exact optional pair for the homepage overlay; old builds remain valid for rollback.
+          media = {"media/okinawa-hero-muted.mp4", "media/okinawa-hero-poster.jpg"}
+          homepage = (root / "index.html").read_bytes()
+          if b'class="os-home-overlay"' in homepage:
+              if any(name.encode() not in homepage for name in media):
+                  raise SystemExit("Home overlay media references missing")
+              expected |= media
           # The source builder produces an empty GitHub Pages marker. The FTPS
           # bridge intentionally never publishes it; reject every other extra.
           marker = root / ".nojekyll"

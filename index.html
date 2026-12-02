@@ -31,6 +31,61 @@
   "url":"https://chat.rss7.net/"
 }
 </script>
+<style>
+/* From Uiverse.io by Codecite - https://uiverse.io/Codecite/mean-puma-17
+MIT License, Copyright (c) Codecite ( Codecite) */
+.home-v2 .ch-hero-rings {
+  position: absolute;
+  top: 1rem;
+  right: 1.25rem;
+  width: 150px;
+  height: 150px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: .9;
+}
+.home-v2 .ch-hero-rings .ch-hero-ring {
+  box-sizing: content-box;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(100% - 9.9px);
+  height: calc(100% - 9.9px);
+  border: 5px solid transparent;
+  border-radius: 50%;
+  border-top-color: var(--home-cyan);
+  animation: ch-hero-ring-spin 5s cubic-bezier(0.17, 0.49, 0.96, 0.79) infinite;
+}
+.home-v2 .ch-hero-ring > .ch-hero-ring {
+  border-top-color: var(--home-blue);
+}
+.home-v2 .ch-hero-ring > .ch-hero-ring > .ch-hero-ring {
+  border-top-color: var(--home-cyan);
+}
+.home-v2 .ch-hero-ring > .ch-hero-ring > .ch-hero-ring > .ch-hero-ring {
+  border-top-color: var(--home-blue);
+}
+.home-v2 .ch-hero-ring > .ch-hero-ring > .ch-hero-ring > .ch-hero-ring > .ch-hero-ring {
+  border-top-color: var(--home-cyan);
+}
+.home-v2 .ch-hero-ring > .ch-hero-ring > .ch-hero-ring > .ch-hero-ring > .ch-hero-ring > .ch-hero-ring {
+  border-top-color: var(--home-blue);
+}
+@keyframes ch-hero-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@media (max-width: 639px) {
+  .home-v2 .ch-hero-rings {
+    top: .75rem;
+    transform: scale(.52);
+    transform-origin: top right;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-v2 .ch-hero-rings .ch-hero-ring { animation: none; transform: rotate(22deg); }
+}
+</style>
 </head>
 <body class="home-v2">
 <a class="skip-link" href="#main">本文へスキップ</a>
@@ -66,6 +121,21 @@
       <div class="premium-hero-overlay"></div>
     </div>
     <div class="container premium-hero-inner">
+      <!-- From Uiverse.io by Codecite - https://uiverse.io/Codecite/mean-puma-17
+           MIT License, Copyright (c) Codecite ( Codecite) -->
+      <div class="ch-hero-rings" aria-hidden="true">
+        <div class="ch-hero-ring">
+          <div class="ch-hero-ring">
+            <div class="ch-hero-ring">
+              <div class="ch-hero-ring">
+                <div class="ch-hero-ring">
+                  <div class="ch-hero-ring"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <p class="eyebrow">WEBSITE × CHATGPT × GITHUB</p>
       <h1 id="hero-heading">ホームページは、<br><span>話すだけ。</span></h1>
       <p class="premium-hero-lead">作るのはプロ。育てるのは、あなた。<br>公開後はChatGPTに変更を伝え、内容を確かめながら自分のホームページを更新できます。</p>

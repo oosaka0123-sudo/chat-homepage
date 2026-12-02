@@ -66,7 +66,7 @@ jobs:
               wanted={('/guides/'+s['slug']+'/').encode() for s in config['spots']}
               actual=set(re.findall(rb'href="(/guides/[^"]+)"',fragment))
               g.need(len(wanted)==9 and actual==wanted,'Guide links mismatch')
-              expected={b'https://kansai.rss7.net/',b'https://kyushu.rss7.net/',b'https://sleague.rss7.net/',b'https://surfboard.rss7.net/',b'https://open-meteo.com/'}
+              expected={b'https://rss7.net/',b'https://sleague.rss7.net/',b'https://surfboard.rss7.net/',b'https://open-meteo.com/'}
               g.need(set(re.findall(rb'href="(https://[^"]+)"',fragment))==expected,'External links mismatch')
           gate()
           with g.Store() as store:

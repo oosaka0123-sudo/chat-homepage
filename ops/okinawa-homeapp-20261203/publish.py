@@ -17,9 +17,9 @@ ROOT = "/okinawa"
 HERE = Path(__file__).resolve().parent
 SPOTS = "sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo".split()
 HTML = ["index.html", "404.html", "about/index.html", "contact/index.html", "privacy/index.html"] + [f"spots/{s}/index.html" for s in SPOTS]
-NEW = ["os-app.webmanifest", "os-app-180.png", "os-app-192.png", "os-app-512.png", "os-favicon.svg", "app/index.html"]
+NEW = ["os-app-manifest.json", "os-app-180.png", "os-app-192.png", "os-app-512.png", "os-favicon.svg", "app/index.html"]
 PROTECTED = ["robots.txt", "sitemap.xml", "app.js", "styles.css", "data/index.json"] + [f"data/{s}.json" for s in SPOTS]
-HEAD = b'<link rel="manifest" href="/os-app.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/os-app-180.png"><link rel="icon" type="image/svg+xml" href="/os-favicon.svg">'
+HEAD = b'<link rel="manifest" href="/os-app-manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/os-app-180.png"><link rel="icon" type="image/svg+xml" href="/os-favicon.svg">'
 FOOT = '<a href="/app/">アプリとして追加</a>'.encode()
 FOOT_ANCHOR = b'</nav></footer>'
 STAGE = '.osapp-stage'
@@ -48,7 +48,7 @@ def payload():
     site = HERE / "site"
     need({p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()} == set(NEW), "Unexpected payload manifest")
     out = {p: (site / p).read_bytes() for p in NEW}
-    manifest = json.loads(out["os-app.webmanifest"])
+    manifest = json.loads(out["os-app-manifest.json"])
     need(manifest["start_url"] == manifest["scope"] == "/" and manifest["display"] == "standalone", "Unexpected app paths")
     need([x["src"] for x in manifest["icons"]] == ["/os-app-192.png","/os-app-512.png"], "Unexpected manifest icons")
     for n in (180,192,512):
@@ -68,7 +68,7 @@ def web(file, missing=False):
         with urlopen(Request(dest + "?osapp=" + str(time.time_ns()),headers=headers),timeout=18) as res:
             need(res.status == 200 and res.geturl().split("?")[0] == dest, "Unexpected HTTP: " + file)
             ct = res.headers.get_content_type()
-            expected = {"os-app.webmanifest": {"application/manifest+json","application/json"}, "os-favicon.svg": {"image/svg+xml"}}.get(file)
+            expected = {"os-app-manifest.json": {"application/manifest+json","application/json"}, "os-favicon.svg": {"image/svg+xml"}}.get(file)
             if file.endswith(".html"): expected = {"text/html"}
             if file.endswith(".png"): expected = {"image/png"}
             need(not expected or ct in expected, "Unexpected MIME " + ct + ": " + file)
@@ -224,9 +224,9 @@ if __name__ == "__main__":
     if args.mode == "test": test_assets(assets)
     elif args.mode == "preserve":
         need(args.build is not None and args.build.resolve() == (Path.cwd() / "okinawa-public").resolve(),"Unexpected overlay target")
-        current = web("os-app.webmanifest",True)
+        current = web("os-app-manifest.json",True)
         if current is not None:
-            need(current == assets["os-app.webmanifest"],"Unexpected deployed Okinawa manifest; stop before replacing HTML")
+            need(current == assets["os-app-manifest.json"],"Unexpected deployed Okinawa manifest; stop before replacing HTML")
             need(batch(NEW) == assets,"Deployed Okinawa app assets differ; stop before replacing HTML")
         overlay(args.build,current is not None)
         print("Okinawa forecast refresh: " + ("preserved verified app metadata" if current is not None else "app is not yet enabled"))

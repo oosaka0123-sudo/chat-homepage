@@ -1,0 +1,26 @@
+{
+  "id": "./",
+  "name": "東北サーファーKS",
+  "short_name": "東北サーファー",
+  "lang": "ja",
+  "display": "standalone",
+  "scope": "./",
+  "start_url": "./",
+  "description": "東北15地点のサーフポイント情報。最新の情報を見るにはインターネット接続が必要です。",
+  "theme_color": "#17324b",
+  "background_color": "#f7fafc",
+  "icons": [
+    {
+      "src": "ts-app-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "ts-app-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -76,7 +76,7 @@ def web(file, missing=False):
             need(0 < len(result) <= 2_000_000, "Bad response size: " + file)
             return result
     except HTTPError as e:
-        if missing and e.code == 404:
+        if missing and (e.code == 404 or (file == "app/index.html" and e.code == 403)):
             return None
         raise
 
@@ -170,6 +170,10 @@ def publish(mode, assets):
         for f,data in old_assets.items():
             current = find(ftp,f) if f != "app/index.html" or app_dir else None
             need(data == current and (data is None or data == assets[f]),"Unexpected existing asset: " + f)
+        if app_dir and old_assets["app/index.html"] is None:
+            need(all(meta.get("type") in ("cdir", "pdir") for meta in room(ftp, ROOT + "/app").values()),
+                 "Existing app folder is not empty")
+        need(web("os-app.webmanifest", True) is None, "Legacy MIME-less manifest is still public")
         updated = {f:patch(f,b) for f,b in old_html.items()}
         print(f"Preflight Okinawa: matched {len(HTML)} HTML and {len(NEW)} app asset routes (missing or exact), captured {len(PROTECTED)} protected files.",flush=True)
         if mode == "preflight": return
@@ -188,11 +192,15 @@ def publish(mode, assets):
                 room(ftp,ROOT)
                 ftp.mkd("app")
                 created = True
-            for f,data in new.items():
-                if data == old[f]: continue
-                need(find(ftp,f) == old[f],"Concurrent write: " + f)
-                touched.append(f)
-                put(ftp,f,data)
+            def apply(files):
+                for f,data in files.items():
+                    if data == old[f]: continue
+                    need(find(ftp,f) == old[f],"Concurrent write: " + f)
+                    touched.append(f)
+                    put(ftp,f,data)
+            apply(assets)
+            need(batch(NEW) == assets, "Public app assets or MIME differ; do not change HTML")
+            apply(updated)
             need(batch(list(new)) == new,"Public byte verification mismatch")
             need(batch(PROTECTED) == protected,"Protected production files changed")
             print(f"PASS Okinawa production: {len(new)} app/HTML files matched HTTPS, {len(protected)} forecast/SEO/assets untouched.",flush=True)

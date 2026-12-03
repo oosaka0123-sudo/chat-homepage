@@ -1,0 +1,36 @@
+{
+  "id": "./",
+  "name": "九州サーファーKS",
+  "short_name": "九州サーファー",
+  "lang": "ja",
+  "description": "九州13地点の波予報と、駐車場・施設・現地ルールのサーフィンガイド。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#082331",
+  "theme_color": "#082331",
+  "icons": [
+    {
+      "src": "assets/ks-app-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/ks-app-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "サーフィンガイド",
+      "url": "./guide/"
+    },
+    {
+      "name": "九州の波予報",
+      "url": "./"
+    }
+  ]
+}

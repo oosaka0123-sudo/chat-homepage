@@ -1,0 +1,70 @@
+name: Kanto home-screen app guarded release
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/scripts/kanto_home_screen_release.py', '.github/workflows/kanto-home-screen-app-release.yml']
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact merged Kanto main SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful tree-identical Kanto PR artifact run
+        required: true
+        type: string
+      approved_sha:
+        description: Exact reviewed bridge main commit for this run
+        required: true
+        type: string
+      mode:
+        description: Read-only preflight or app-only publish
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kanto-pwa-pr-{0}', github.event.pull_request.number) || 'kanto-best9-lolipop-production' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify app-only scope without production access
+        run: python3 -E .github/scripts/kanto_home_screen_release.py test
+      - name: Guard reviewed bridge main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+      - name: Run Kanto-only operation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          python3 -E .github/scripts/kanto_home_screen_release.py "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: kanto-pwa-public-before-release
+          path: |
+            ${{ runner.temp }}/kanto-pwa-release/backup/
+            ${{ runner.temp }}/kanto-pwa-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

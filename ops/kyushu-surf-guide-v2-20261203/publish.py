@@ -16,7 +16,7 @@ INDEX = "guide/index.html"
 TARGET = [v1.CSS] + sorted(v1.GUIDES - {INDEX}) + [INDEX]
 PROTECTED = sorted(set(v1.NAV) | {v1.ROBOTS, "assets/app.js", "assets/base.css",
     "assets/kyushu.css", "assets/ks-scroll-20261202.js", "assets/ks-scroll-20261202.css",
-    "about/index.html", "privacy/index.html", "contact/index.html", "contact-thanks/index.html"})
+    "about/index.html", "privacy/index.html", "contact/index.html", "contact/thanks/index.html"})
 
 def https(paths):
     with ThreadPoolExecutor(max_workers=6) as workers:

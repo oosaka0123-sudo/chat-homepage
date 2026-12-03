@@ -1,0 +1,251 @@
+name: Tohoku scroll motion guarded release
+run-name: Tohoku motion ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: 'Dry-run (no server writes) or scoped deploy'
+        options: [dry-run, deploy]
+        default: dry-run
+      dry_run_id:
+        type: string
+        description: 'Successful dry-run ID from this commit (required for deploy)'
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: tohoku-domain-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.actor == 'oosaka0123-sudo' && github.ref == 'refs/heads/main' && github.repository == 'oosaka0123-sudo/chat-homepage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate prior dry-run before production writes
+        if: inputs.mode == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN_ID: ${{ inputs.dry_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$DRY_RUN_ID" =~ ^[1-9][0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DRY_RUN_ID" --jq '{path,display_title,event,head_branch,head_sha,status,conclusion}' |
+            jq -e --arg sha "$GITHUB_SHA" '.path == ".github/workflows/tohoku-scroll-motion.yml" and .display_title == "Tohoku motion dry-run" and .event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DRY_RUN_ID/jobs" --jq '.jobs[] | select(.name == "publish" and .conclusion == "success") | .steps[] | select(.name == "Dry-run exact HTML and FTP paths without writes" and .conclusion == "success") | .name' | grep -qxF 'Dry-run exact HTML and FTP paths without writes'
+
+      - name: Load pinned scoped release
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/tohoku-scroll-release.py" <<'PY'
+          import ftplib, hashlib, io, json, os, re, ssl, urllib.error, urllib.request, uuid
+          from pathlib import Path, PurePosixPath
+
+          BASE = "https://tohoku.rss7.net/"
+          ROOT = "/tohoku"
+          LIMIT = 200_000
+          IDS = "misawa momoishi shichiri-nagahama taneichi namiita koizumi shobutahama sendai-shinko kitaizumi iwasawa yotsukura miyazawa nishime miyanoura yunohama".split()
+          PAGES = ["spots/" + s + "/index.html" for s in IDS] + ["index.html"]
+          ASSETS = {
+              "ts-scroll-motion.css": "/* Tohoku Surfer KS: independent scroll UI; no layout or typography changes. */\n#ts-scroll-progress {\n  position: fixed;\n  inset: 0 0 auto;\n  height: 3px;\n  z-index: 20;\n  pointer-events: none;\n  background: #18577c;\n  transform: scaleX(0);\n  transform-origin: left center;\n  transition: transform 90ms linear;\n}\n@media (prefers-reduced-motion: reduce) {\n  #ts-scroll-progress { transition: none; }\n}\n".encode(),
+              "ts-scroll-motion.js": "(() => {\n  'use strict';\n  if (window.self !== window.top || document.getElementById('ts-scroll-progress')) return;\n\n  const progress = document.createElement('div');\n  progress.id = 'ts-scroll-progress';\n  progress.setAttribute('aria-hidden', 'true');\n  document.body.append(progress);\n  let frame = 0;\n  const update = () => {\n    frame = 0;\n    const root = document.scrollingElement || document.documentElement;\n    const max = root.scrollHeight - root.clientHeight;\n    const value = max > 0 ? Math.max(0, Math.min(1, root.scrollTop / max)) : 0;\n    progress.style.transform = 'scaleX(' + value + ')';\n  };\n  const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };\n  addEventListener('scroll', schedule, {passive: true});\n  addEventListener('resize', schedule, {passive: true});\n  addEventListener('pageshow', schedule);\n  if ('ResizeObserver' in window) new ResizeObserver(schedule).observe(document.body);\n  update();\n\n  if (!('IntersectionObserver' in window) || !Element.prototype.animate) return;\n  const reduced = matchMedia('(prefers-reduced-motion: reduce)');\n  const running = new Set();\n  const cards = [...document.querySelectorAll('main .grid > a')];\n  // The regional homepage animates cards only. On spot pages its white panels are the cards.\n  const targets = cards.length ? cards : [...document.querySelectorAll('main > section')];\n  const observer = new IntersectionObserver(entries => {\n    let reveal = 0;\n    for (const entry of entries) {\n      if (!entry.isIntersecting) continue;\n      const element = entry.target;\n      observer.unobserve(element);\n      if (reduced.matches || element.matches(':focus-within')) continue;\n      const state = getComputedStyle(element);\n      if (state.animationName !== 'none' || state.transform !== 'none' || state.opacity !== '1') continue;\n      const animation = element.animate(\n        [{opacity: 0.72, transform: 'translateY(15px)'}, {opacity: 1, transform: 'translateY(0)'}],\n        {duration: 500, delay: Math.min(reveal++, 4) * 55, easing: 'ease-out', fill: 'backwards'}\n      );\n      const cleanup = () => {\n        running.delete(animation);\n        element.removeEventListener('focusin', cancel);\n      };\n      const cancel = () => { animation.cancel(); cleanup(); };\n      animation.onfinish = cleanup;\n      animation.oncancel = cleanup;\n      element.addEventListener('focusin', cancel, {once: true});\n      running.add(animation);\n    }\n  }, {threshold: 0.12});\n  if (reduced.addEventListener) reduced.addEventListener('change', ({matches}) => {\n    if (matches) for (const animation of running) animation.cancel();\n  });\n  targets.forEach(element => observer.observe(element));\n})();\n".encode(),
+          }
+          EXPECTED = json.loads("{\"index.html\":{\"before\":\"539e3ed98b0e4ca3707ecbee58c43c7c272842056633f23dcf4b1ac46c268f46\",\"after\":\"aa04ab115462e84fb3cab0cf8d86ddb0335db871317a3348e916ed75a31e8fe8\"},\"spots/misawa/index.html\":{\"before\":\"f0cff73d3b6ac09ce574b4f3d38d8665e2163df2b3a73fae3fc98e4085c7fff3\",\"after\":\"f7fe6cfbbf76aaaceb79458383cd91d2a6cbd7173bcb52bd4fcb72767b8a1b52\"},\"spots/momoishi/index.html\":{\"before\":\"4f65666f6735b3133e863fa1083b9bd1289f0c0d5e861bd67ab7a4c52de6eb25\",\"after\":\"602885c85b92876199de228ba17e78ef175aca30e53d4bafc7821a2731776f68\"},\"spots/shichiri-nagahama/index.html\":{\"before\":\"0ce13f6d7e6edaedf254900a95aec6cfee95510da6eb9247b9d279ad2858f6a8\",\"after\":\"a7c9d446dc3b571495bc76c26933cfd15bd39851458efdedfd105a4f2bd9dc33\"},\"spots/taneichi/index.html\":{\"before\":\"3b24df52495bbe4d2e48a236ea90515acacc21b97af9934de14b8a6b148027d2\",\"after\":\"0de1e4d4db3d0ca59888be1c354d5989296dfe285f4aa8e46da9378b1e7fcee5\"},\"spots/namiita/index.html\":{\"before\":\"90f3ab802da3a4cd94cfc9bef83e54c2359587a4704a05ff9dc78871a70b947d\",\"after\":\"116681facc25ae59ddf5c6d76b28160644745e00ac861f0933a6f0b1c8a4255f\"},\"spots/koizumi/index.html\":{\"before\":\"b6cd072e784b2c1c854740ad9b5f8b21dbba6aa58945f39cc835a512b488479b\",\"after\":\"d34221610231d43c62bb4299ae2a1b8e4c03feae0c11be1f14455201e9dc61d4\"},\"spots/shobutahama/index.html\":{\"before\":\"643539984b2d40b09d21aa67830514e601c0af2160db065ba348a1ae37753dd7\",\"after\":\"86b81c381f0c5daa09ab3cc909aeba03a9013347f83d13b3f35d6e1d46a4908e\"},\"spots/sendai-shinko/index.html\":{\"before\":\"5dd804b02b67d884c6907ea48f13ebf194357844c46b1ec57bdbd45e8440c9cf\",\"after\":\"cbf3643358c194c1260316c4e271aa8701f4fc17ee58475529890ed07da3eb09\"},\"spots/kitaizumi/index.html\":{\"before\":\"0cc182018ec3fe9bc3559dcff7e5cde42e7fd4411415a5e4702f19d2b8e7d38e\",\"after\":\"060b6f11b62ac6ba22c50ced46ace9b00ef76947cec92cd9bef6ee7ebbd7742a\"},\"spots/iwasawa/index.html\":{\"before\":\"3cab7f40af9d8407361b30d8c1668aafea0314fccf918fe3bb11ee29cdb33b3a\",\"after\":\"07abab98bc70fd59547d108664b457db5e6b27b0132ecf04b48044fe37b53fb4\"},\"spots/yotsukura/index.html\":{\"before\":\"f681666fc3724556a788bc4dbcbd42cfc3b796f288dbe0310bea540a2676e02b\",\"after\":\"a9bc82c67caa48ea510c211a1e4a8f79e2116cbd5a8405792a9778f2303c919a\"},\"spots/miyazawa/index.html\":{\"before\":\"f18218b34b8ff795971c8bf615babf33b185d32bcb9b09cec261e50b00e46994\",\"after\":\"dd15f60e3a76e665bcf229e368f65abdf84aa8f1d2f3b9baa07558cd41dadd95\"},\"spots/nishime/index.html\":{\"before\":\"61e279d9547bef7a0c01f69392c54c31f7331f493c62fc6bda70386dc53608c9\",\"after\":\"8b55820dcfb2f4631e99b202587249236f2d2d1cb25ab71fb72fab3537734350\"},\"spots/miyanoura/index.html\":{\"before\":\"a55acb5dc8dcab976a93b3369a3bb4b74ed418d7340a05c5453b951b2b46f3c5\",\"after\":\"7914694eb1e4397007d4c0954a4a7be79154dca094846d19cb1500109419a0ad\"},\"spots/yunohama/index.html\":{\"before\":\"79f81974347a9aae0375cdd4d673b8e1607112b10b82a72efec320ed758b5557\",\"after\":\"b711dfe7bd3d807145db6d340b7ca688fce0739a3cceddf205228cafb0748c35\"},\"ts-scroll-motion.js\":{\"before\":null,\"after\":\"39d413bbaa93e53dc2b2581a09ff0e1cd2d995104c9de28f46749a18616d5647\"},\"ts-scroll-motion.css\":{\"before\":null,\"after\":\"9768230a760c6ee6d91a7cf56a78b0013af21f5ac8ce00172d19dec572f11e5e\"}}")
+
+          def check(expr, message):
+              if not expr:
+                  raise RuntimeError(message)
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def candidate(path, original):
+              check(path in PAGES, "Out of scope path")
+              check(sha(original) == EXPECTED[path]["before"], "Original hash changed: " + path)
+              check(original.count(b"</head>") == 1 and
+                    original.count(b'noindex,nofollow') == 1 and
+                    original.count(b'ts-brand-logo') == 1 and
+                    b'ts-scroll-motion' not in original,
+                    "Unexpected HTML layout / markers: " + path)
+              prefix = "" if path == "index.html" else "../../"
+              tags = (f'<link rel="stylesheet" href="{prefix}ts-scroll-motion.css">'
+                      f'<script defer src="{prefix}ts-scroll-motion.js"></script>').encode()
+              new = original.replace(b"</head>", tags + b"</head>", 1)
+              check(new.replace(tags, b"", 1) == original and sha(new) == EXPECTED[path]["after"],
+                    "Candidate hash changed: " + path)
+              return new
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          OPENER = urllib.request.build_opener(NoRedirect())
+
+          def public(path, allow_absent=False):
+              check(path in PAGES or path in ASSETS or path == "", "Out of scope public URL")
+              req = urllib.request.Request(BASE + path + "?tsv=" + uuid.uuid4().hex,
+                                           headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+              try:
+                  with OPENER.open(req, timeout=12) as r:
+                      check(r.status == 200 and r.geturl() == req.full_url, "Unexpected public response: " + path)
+                      data = r.read(LIMIT + 1)
+                      check(len(data) <= LIMIT, "Oversized public response: " + path)
+                      return data
+              except urllib.error.HTTPError as error:
+                  if allow_absent and error.code in (404, 410):
+                      return None
+                  # This host returns a fixed HTML 500 body for missing root assets.
+                  # Recognize only the observed error body; preflight also requires absent FTPS names.
+                  if allow_absent and error.code == 500 and sha(error.read(2048)) == "b5ab639755fa09e4ddd00d82326e8df5160d861de78a357c4f1e410b5b5d52d1":
+                      return None
+                  raise
+
+          class Remote:
+              def __init__(self, ftp):
+                  self.ftp = ftp
+
+              def read(self, path):
+                  b = io.BytesIO()
+                  self.ftp.retrbinary("RETR " + path, b.write)
+                  result = b.getvalue()
+                  check(len(result) <= LIMIT, "Oversized FTPS response: " + path)
+                  return result
+
+              def files(self):
+                  return {PurePosixPath(n).name for n in self.ftp.nlst()}
+
+              def write(self, path, data, expected):
+                  check(path in ASSETS or path in PAGES, "Out of scope write")
+                  self.match(path, expected)
+                  temporary = str(PurePosixPath(path).with_name("." + PurePosixPath(path).name + ".ts-scroll-" + uuid.uuid4().hex + ".tmp"))
+                  try:
+                      self.ftp.storbinary("STOR " + temporary, io.BytesIO(data))
+                      check(self.read(temporary) == data, "Temporary file mismatch: " + path)
+                      self.match(path, expected)
+                      self.ftp.rename(temporary, path)
+                      check(self.read(path) == data, "FTPS write mismatch: " + path)
+                  finally:
+                      try:
+                          self.ftp.delete(temporary)
+                      except ftplib.error_perm as e:
+                          check(str(e).startswith("550"), "Unexpected temporary cleanup error: " + path)
+
+              def match(self, path, expected):
+                  if expected is None:
+                      check(path in ASSETS and path not in self.files(), "Unexpected file appeared: " + path)
+                  else:
+                      check(self.read(path) == expected, "Concurrent modification: " + path)
+
+              def remove_new(self, path, expected):
+                  check(path in ASSETS, "Out of scope rollback")
+                  self.match(path, expected)
+                  self.ftp.delete(path)
+
+          def preflight(remote, get):
+              check(set(EXPECTED) == set(PAGES) | set(ASSETS) and len(PAGES) == 16, "Invalid allowlist")
+              old = {}
+              new = dict(ASSETS)
+              existing = remote.files()
+              for path in ASSETS:
+                  check(EXPECTED[path]["before"] is None and sha(new[path]) == EXPECTED[path]["after"],
+                        "Unexpected local asset bytes: " + path)
+                  check(path not in existing and get(path, True) is None, "Existing asset: " + path)
+              for path in PAGES:
+                  original = remote.read(path)
+                  check(original == get(path), "FTPS/HTTPS mismatch: " + path)
+                  old[path] = original
+                  new[path] = candidate(path, original)
+              check(get("") == old["index.html"], "Homepage alias mismatch")
+              return old, new
+
+          def publish(remote, get, old, new):
+              attempted = []
+              try:
+                  for path in [*ASSETS, *PAGES]:
+                      attempted.append(path)
+                      remote.write(path, new[path], old.get(path))
+                      check(get(path) == new[path], "Immediate HTTPS verification failed: " + path)
+                  for path in new:
+                      check(remote.read(path) == get(path) == new[path], "Final bytes mismatch: " + path)
+                  check(get("") == new["index.html"], "Final homepage alias mismatch")
+              except Exception:
+                  failed_rollbacks = []
+                  for path in reversed(attempted):
+                      try:
+                          if path in old:
+                              current = remote.read(path)
+                              if current == new[path]:
+                                  remote.write(path, old[path], new[path])
+                              check(remote.read(path) == old[path], "Unexpected concurrent change")
+                          elif not failed_rollbacks and path in remote.files():
+                              remote.remove_new(path, new[path])
+                      except Exception:
+                          failed_rollbacks.append(path)
+                  if failed_rollbacks:
+                      print("Rollback requires inspection: " + ", ".join(failed_rollbacks), flush=True)
+                  raise
+
+          def connect():
+              ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=15)
+              ftp.connect("ftp.lolipop.jp", 21)
+              ftp.login(os.environ["TOHOKU_FTP_USER"], os.environ["TOHOKU_FTP_PASSWORD"])
+              ftp.prot_p()
+              ftp.cwd(ROOT)
+              check(ftp.pwd().rstrip("/") == ROOT, "Wrong FTPS directory")
+              return ftp
+
+          if __name__ == "__main__":
+              mode = os.environ["TS_RELEASE_MODE"]
+              check(mode in ("dry-run", "deploy", "backup"), "Unexpected release mode")
+              with connect() as ftp:
+                  remote = Remote(ftp)
+                  old, new = preflight(remote, public)
+                  if mode == "backup":
+                      root = Path(os.environ["RUNNER_TEMP"]) / "ts-scroll-backup"
+                      for path, data in old.items():
+                          target = root / path
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          target.write_bytes(data)
+                      (root / "motion-manifest.json").write_text(json.dumps(EXPECTED, indent=2) + chr(10))
+                  if mode == "deploy":
+                      publish(remote, public, old, new)
+                  print(f"TOHOKU_MOTION_{mode.upper()}_OK html={len(old)} assets={len(ASSETS)}")
+          PY
+
+      - name: Dry-run exact HTML and FTP paths without writes
+        if: inputs.mode == 'dry-run'
+        env:
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          TS_RELEASE_MODE: dry-run
+        run: python3 -E "$RUNNER_TEMP/tohoku-scroll-release.py"
+
+      - name: Capture approved public originals for rollback
+        if: inputs.mode == 'deploy'
+        env:
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          TS_RELEASE_MODE: backup
+        run: python3 -E "$RUNNER_TEMP/tohoku-scroll-release.py"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.mode == 'deploy'
+        with:
+          name: tohoku-scroll-originals
+          path: ${{ runner.temp }}/ts-scroll-backup
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish only the two assets and sixteen Tohoku HTML pages
+        if: inputs.mode == 'deploy'
+        env:
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          TS_RELEASE_MODE: deploy
+        run: python3 -E "$RUNNER_TEMP/tohoku-scroll-release.py"

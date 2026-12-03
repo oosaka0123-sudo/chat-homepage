@@ -25,6 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Verify public Okinawa build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,6 +92,9 @@ jobs:
                   destination.write_bytes(bundle.read(name))
               print(f"Validated Okinawa public files and forecast freshness for all {len(spots)} spots.")
           PY
+
+      - name: Preserve verified Okinawa app and favicon on HTML refresh
+        run: python3 -E ops/okinawa-homeapp-20261203/publish.py preserve --build okinawa-public
 
       - name: Install lftp
         run: sudo apt-get update && sudo apt-get install -y lftp

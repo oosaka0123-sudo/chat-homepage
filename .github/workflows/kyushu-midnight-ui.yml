@@ -1,0 +1,40 @@
+name: Kyushu midnight UI patch and freshness audit
+on:
+  push:
+    branches: [ops/kyushu-midnight-ui-20261129]
+    paths: ['.github/workflows/kyushu-midnight-ui.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/kyushu-midnight-ui.yml', 'ops/kyushu-midnight-ui/**']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && 'kyushu-midnight-audit' || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/ops/kyushu-midnight-ui-20261129') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ops/kyushu-midnight-ui-20261129')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check exact static patch and known manifest
+        run: |
+          set -euo pipefail
+          test "$(git hash-object ops/kyushu-midnight-ui/release.py)" = 1a92f95d6a9b54e3ca6be84bfb97d35ae2a5dda1
+          test "$(git hash-object ops/kyushu-midnight-ui/old-static.json)" = 84a0241864bd240fcd8cecd0873fbac9aff59461
+          node --check ops/kyushu-midnight-ui/app.js
+          python3 -E ops/kyushu-midnight-ui/release.py check
+      - name: Verify current public forecast data
+        run: python3 -E ops/kyushu-midnight-ui/release.py audit
+      - name: Publish exact static patch only
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ops/kyushu-midnight-ui-20261129'
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: python3 -E ops/kyushu-midnight-ui/release.py publish

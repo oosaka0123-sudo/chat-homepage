@@ -1,0 +1,75 @@
+name: Tohoku home-screen app guarded release
+run-name: Tohoku home-screen ${{ inputs.mode || 'scope check' }}
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/tohoku-homeapp-20261203/**', '.github/workflows/tohoku-homeapp-20261203.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+        description: Read-only origin check or scoped production release
+      approved_sha:
+        type: string
+        required: true
+        description: Exact pinned main commit
+      preflight_run:
+        type: string
+        required: false
+        description: Successful preflight run ID for this commit (required to publish)
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('tohoku-pwa-scope-{0}', github.event.pull_request.number) || 'tohoku-domain-bootstrap' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event_name == 'pull_request' || (github.actor == 'oosaka0123-sudo' && github.ref == 'refs/heads/main' && github.repository == 'oosaka0123-sudo/chat-homepage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test exactly scoped Tohoku files
+        run: python3 -E ops/tohoku-homeapp-20261203/publish.py test
+      - name: Verify pinned main and approved preflight
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          PREFLIGHT_RUN: ${{ inputs.preflight_run }}
+          MODE: ${{ inputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$APPROVED_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$APPROVED_SHA"
+          if [[ "$MODE" == publish ]]; then
+            [[ "$PREFLIGHT_RUN" =~ ^[1-9][0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREFLIGHT_RUN" | jq -e --arg sha "$GITHUB_SHA" '
+              (.path | split("@")[0]) == ".github/workflows/tohoku-homeapp-20261203.yml" and
+              .display_title == "Tohoku home-screen preflight" and .head_sha == $sha and
+              .event == "workflow_dispatch" and .head_branch == "main" and .conclusion == "success"'
+          fi
+      - name: Run approved Tohoku operation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM_HOST: tohoku.rss7.net
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          python3 -E ops/tohoku-homeapp-20261203/publish.py "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: tohoku-pwa-public-backup
+          path: tohoku-pwa-public-backup/
+          if-no-files-found: ignore
+          retention-days: 7

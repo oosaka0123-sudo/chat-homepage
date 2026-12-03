@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "沖縄サーファーKS",
+  "short_name": "沖縄サーファー",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "description": "沖縄のサーフスポットの波・風・潮位予報を確認。",
+  "theme_color": "#082331",
+  "background_color": "#082331",
+  "icons": [
+    {
+      "src": "/os-app-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/os-app-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

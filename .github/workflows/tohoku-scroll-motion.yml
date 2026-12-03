@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           [[ "$DRY_RUN_ID" =~ ^[1-9][0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DRY_RUN_ID" --jq '{path,display_title,event,head_branch,head_sha,status,conclusion}' |
-            jq -e --arg sha "$GITHUB_SHA" '.path == ".github/workflows/tohoku-scroll-motion.yml" and .display_title == "Tohoku motion dry-run" and .event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha and .status == "completed" and .conclusion == "success"'
+            jq -e --arg sha "$GITHUB_SHA" '(.path | split("@")[0]) == ".github/workflows/tohoku-scroll-motion.yml" and .display_title == "Tohoku motion dry-run" and .event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha and .status == "completed" and .conclusion == "success"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$DRY_RUN_ID/jobs" --jq '.jobs[] | select(.name == "publish" and .conclusion == "success") | .steps[] | select(.name == "Dry-run exact HTML and FTP paths without writes" and .conclusion == "success") | .name' | grep -qxF 'Dry-run exact HTML and FTP paths without writes'
 
       - name: Load pinned scoped release

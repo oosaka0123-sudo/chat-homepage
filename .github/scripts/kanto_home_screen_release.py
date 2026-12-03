@@ -18,11 +18,12 @@ PAGES = ("index.html",) + g.SPOTS + g.GUIDES + tuple(
     f"{p}/index.html" for p in ("about", "contact", "privacy", "contact/thanks")
 ) + ("404.html",)
 ICONS = tuple(f"app-icons/icon-{size}.png" for size in (180, 192, 512))
-NEW = ICONS + ("kanto.webmanifest", "app/index.html")
+NEW = ICONS + ("kanto-app-manifest.json", "app/index.html")
 PROTECTED = tuple(m.DATA) + ("styles.css", "app.js", "robots.txt", "sitemap.xml",
                             "favicon.svg", "scroll-effects.css", "scroll-effects.js")
-HEAD = (b'<link rel="manifest" href="/kanto.webmanifest">'
+HEAD = (b'<link rel="manifest" href="/kanto-app-manifest.json">'
         b'<link rel="apple-touch-icon" sizes="180x180" href="/app-icons/icon-180.png">')
+SOURCE_HEAD = HEAD.replace(b"/kanto-app-manifest.json", b"/kanto.webmanifest")
 LINK = '<a href="/app/">アプリとして追加</a>'.encode()
 TRUST = re.compile(rb'<nav class="trust-links"[^>]*>(?:(?!</?nav\b)[\s\S])*?</nav>')
 g.FILES = NEW + PAGES
@@ -71,8 +72,8 @@ def public(path):
             ctype = r.headers.get_content_type()
             if path in ICONS:
                 g.need(ctype == "image/png", "PNG content type invalid")
-            if path == "kanto.webmanifest":
-                g.need(ctype in ("application/manifest+json", "application/json", "application/octet-stream"),
+            if path == "kanto-app-manifest.json":
+                g.need(ctype in ("application/manifest+json", "application/json"),
                        "Manifest content type invalid")
             raw = r.read(1500001)
             g.need(len(raw) <= 1500000, "Response exceeds scope: " + path)
@@ -83,7 +84,7 @@ def public(path):
         raise
 
 def validate_new(on_disk):
-    manifest = json.loads(on_disk["kanto.webmanifest"])
+    manifest = json.loads(on_disk["kanto-app-manifest.json"])
     g.need(manifest["id"] == manifest["scope"] == manifest["start_url"] == "/" and manifest["display"] == "standalone"
            and manifest["name"] == "関東サーファーKS" and manifest["lang"] == "ja", "Manifest scope/name invalid")
     descriptions = [(x["src"], x["sizes"], x["type"]) for x in manifest["icons"]]
@@ -134,11 +135,12 @@ def run(mode):
     g.need(m.api("commits/" + job["head_sha"])["commit"]["tree"]["sha"] == m.api("commits/" + sha)["commit"]["tree"]["sha"],
            "Source tree differs from verified build")
     with m.source_artifact(job) as a:
-        stage = {p: m.extract_member(a, p) for p in NEW}
+        stage = {p: m.extract_member(a, "kanto.webmanifest" if p == "kanto-app-manifest.json" else p) for p in NEW}
+        stage["app/index.html"] = stage["app/index.html"].replace(SOURCE_HEAD, HEAD, 1)
         source_favicon = m.extract_member(a, "favicon.svg")
         for p in PAGES:
             generated = m.extract_member(a, p)
-            g.need(generated.count(HEAD) == 1 and (p == "404.html" or generated.count(LINK) == 1),
+            g.need(generated.count(SOURCE_HEAD) == 1 and (p == "404.html" or generated.count(LINK) == 1),
                    "Artifact does not confirm scope: " + p)
     validate_new(stage)
     protected = live_protected()

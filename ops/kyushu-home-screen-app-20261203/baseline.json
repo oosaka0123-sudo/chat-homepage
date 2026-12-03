@@ -1,0 +1,132 @@
+{
+  "nav": {
+    "index.html": {
+      "status": 200,
+      "sha": "be947f30b54cda5f1d51346ea6e74c2af9ed6e1b08e2dca18a787a5122b57db8"
+    },
+    "spots/kizakihama/index.html": {
+      "status": 200,
+      "sha": "b8f71ee1d2c109c65fd846f381703999a784b01ab6ea4c36f3a6c0b6b828f911"
+    },
+    "spots/okuragahama/index.html": {
+      "status": 200,
+      "sha": "931ee8787ede71f5df593940eacafcb02f85f27fdc80af0d96309d9728f5300e"
+    },
+    "spots/keya/index.html": {
+      "status": 200,
+      "sha": "96e4a303ad10eeb88f96e100deecc3aa3fbdd2ea241febdd3c36ae32c8d0803f"
+    },
+    "spots/aoshima/index.html": {
+      "status": 200,
+      "sha": "01eefe3cd9b263c3fa6884c200866bf93783cb1c85998e27d75267f7eb2d3a85"
+    },
+    "spots/eguchihama/index.html": {
+      "status": 200,
+      "sha": "1148f61bf88e1457516dc238eaf8e69ee843eea110f358a5885e5411e2839563"
+    },
+    "spots/koigaura/index.html": {
+      "status": 200,
+      "sha": "633768cf560ca472b6a8db6e984a2b6d78c70aef3d58318ac92cae38bf5d7d45"
+    },
+    "spots/kanegahama/index.html": {
+      "status": 200,
+      "sha": "f67a4ac9dceaf97feb299ed5377deaca31ef86d9987899c3f093dae3f6a12edb"
+    },
+    "spots/hitotsuba/index.html": {
+      "status": 200,
+      "sha": "bf548794242b9830e8685012ca8159725ad7620f9249a1cdeb0ec560c7e35093"
+    },
+    "spots/hatsu/index.html": {
+      "status": 200,
+      "sha": "4876d291b2fc6d9b40ec9e3c9307650bac215914a4043aa7eca1dbe3d4f37744"
+    },
+    "spots/ikuragahama/index.html": {
+      "status": 200,
+      "sha": "e35faae040c12138c26aac1c3602379e6057a8e3a16acccbf7b454c4df8c9eb1"
+    },
+    "spots/mitoma/index.html": {
+      "status": 200,
+      "sha": "6e63d4719452a043a346668de241206948a0f2ae501d8225547bc401fd0e5203"
+    },
+    "spots/tategami/index.html": {
+      "status": 200,
+      "sha": "7e9a5bfb6e864ea119fe435969192fe64361f6e4fde61c492e03a0dee52b9ec4"
+    },
+    "spots/umegahama/index.html": {
+      "status": 200,
+      "sha": "2e5b007fe411fb3637f3318afbb173087166459e4eed012e9328356827b38126"
+    },
+    "about/index.html": {
+      "status": 200,
+      "sha": "fb4b53fcdee363bf84fc890fdfd54873f0e189ad90b5924ed2c95834764a2d24"
+    },
+    "privacy/index.html": {
+      "status": 200,
+      "sha": "336d8f7995e4ab43a9a9c7db04161f89ea364a6da18a82d5948bddb17b433a8d"
+    },
+    "contact/index.html": {
+      "status": 200,
+      "sha": "c114033c18db1e6bd7f761112ab546c17691676ab23f3fab6b79bc9d993a1694"
+    },
+    "contact/thanks/index.html": {
+      "status": 200,
+      "sha": "7d44ef872a358462a5cd35f9d829554677950de1378d3e7e8d925e973de8937c"
+    }
+  },
+  "missing": {
+    "kyushu-app-manifest.json": {
+      "status": 500,
+      "sha": "b5ab639755fa09e4ddd00d82326e8df5160d861de78a357c4f1e410b5b5d52d1"
+    },
+    "app/index.html": {
+      "status": 500,
+      "sha": "b5ab639755fa09e4ddd00d82326e8df5160d861de78a357c4f1e410b5b5d52d1"
+    },
+    "assets/ks-app-180.png": {
+      "status": 500,
+      "sha": "b5ab639755fa09e4ddd00d82326e8df5160d861de78a357c4f1e410b5b5d52d1"
+    },
+    "assets/ks-app-192.png": {
+      "status": 500,
+      "sha": "b5ab639755fa09e4ddd00d82326e8df5160d861de78a357c4f1e410b5b5d52d1"
+    },
+    "assets/ks-app-512.png": {
+      "status": 500,
+      "sha": "b5ab639755fa09e4ddd00d82326e8df5160d861de78a357c4f1e410b5b5d52d1"
+    }
+  },
+  "protected": {
+    "robots.txt": {
+      "status": 200,
+      "sha": "331ea9090db0c9f6f597bd9840fd5b171830f6e0b3ba1cb24dfa91f0c95aedc1"
+    },
+    "assets/app.js": {
+      "status": 200,
+      "sha": "2d3353662e4915d08c26d63bd0fa7ba1bedd5976c0fc8c53da81c1150b16b73b"
+    },
+    "assets/base.css": {
+      "status": 200,
+      "sha": "36d76b5cf7fd6fad8933f89aef1f684a42435bc5b1da4b496973a3ce1364514f"
+    },
+    "assets/kyushu.css": {
+      "status": 200,
+      "sha": "3a5e913896ca7984c0c29039073f3456d957042c656ec0f5f7e50b531e8b4008"
+    },
+    "assets/ks-logo-20261202.png": {
+      "status": 200,
+      "sha": "3e0a4af3970fdc1dd10217fc0fe7b48a3ebe1a3942b92c172d1e7f33a769688a"
+    },
+    "assets/ks-favicon-20261202.svg": {
+      "status": 200,
+      "sha": "01a9ff7230d18e9c95780299ad0ba05bd7e45999861cd7bc0f32990b946af64d"
+    },
+    "assets/ks-scroll-20261202.js": {
+      "status": 200,
+      "sha": "320f93753d89218720c0ae9852a2dfe1db27356d8eae936f3743a7f320dac927"
+    },
+    "assets/ks-scroll-20261202.css": {
+      "status": 200,
+      "sha": "32afd212a907c575a2394b96f291bfef4dcce9d88558d2cd2c768208e538cd60"
+    }
+  }
+}

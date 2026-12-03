@@ -82,7 +82,7 @@ def run(mode):
         protected=batch(PROTECTED)
         for p,b in (old|protected).items():
             require(get(ftp,p)==b and (p not in OLD or sha(b)==OLD[p]),"Pinned origin mismatch: "+p)
-        require(b"Disallow: /" in protected["robots.txt"],"Unexpected robots policy")
+        require(sha(protected["robots.txt"])=="1cbdbc6504be7abe1267d01d7f565bfcfe5851ba3f6a3754d1d61c8f8a2c6aa3","Unexpected robots bytes")
         print("Preflight: 16 live pages, six new paths absent, four protected files verified.",flush=True)
         if mode=="preflight": return
         backup=pathlib.Path("tohoku-pwa-public-backup")

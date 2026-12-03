@@ -78,23 +78,34 @@ jobs:
               for rel in pages:
                   generated=m.extract_member(archive,rel)
                   g.need(generated.count(tag)==1,'Generated head assets missing or duplicated: '+rel)
-          g.need(b'height: 4px' in stage[assets[0]] and b'--wave' in stage[assets[0]],'Invalid progress CSS')
+          g.need(b'height: 3px' in stage[assets[0]] and b'--wave' in stage[assets[0]],'Invalid progress CSS')
           g.need(b'duration: 500' in stage[assets[1]] and b'0 15px' in stage[assets[1]] and b'IntersectionObserver' in stage[assets[1]],'Invalid motion JS')
+          source_prefix='https://raw.githubusercontent.com/'+m.REPO+'/'
+          previous_refs=('9b4e46d667c4b8c30702037ab5ff572d08ce7bff','0d7744c85558aa1b9c6cec5365e930bc578b38f5')
+          previous_assets=[]
+          for previous in previous_refs:
+              previous_assets.append({rel:m.request(source_prefix+previous+'/prototype/spot-forecast/'+rel) for rel in assets})
+          # The new appearance must differ from reviewed current bytes only in thickness.
+          four_px=previous_assets[-1][assets[0]]
+          g.need(four_px.count(b'height: 4px;')==1 and stage[assets[0]]==four_px.replace(b'height: 4px;',b'height: 3px;',1) and stage[assets[1]]==previous_assets[-1][assets[1]],'Unexpected change beyond reviewed 3px CSS')
+          def tag_for(payload):
+              css,js=(hashlib.sha256(payload[rel]).hexdigest()[:12] for rel in assets)
+              return ('<link rel="stylesheet" href="/scroll-effects.css?v='+css+'"><script defer src="/scroll-effects.js?v='+js+'"></script>').encode()
+          previous_tags={tag_for(payload) for payload in previous_assets}
           with g.Store() as store:
               before=g.snapshot(store)
           for rel in assets:
-              g.need(before[rel] in (None,stage[rel]),'Unexpected existing asset: '+rel)
+              g.need(before[rel] in (None,stage[rel],*(payload[rel] for payload in previous_assets)),'Unexpected existing asset: '+rel)
           for rel in pages:
               old=before[rel]
               g.need(old is not None and old.count(b'</head>')==1,'Missing unique head: '+rel)
               head,sep,body=old.partition(b'</head>')
-              if tag in head:
-                  g.need(head.count(tag)==1,'Duplicate tags: '+rel)
-                  stage[rel]=old
-              else:
-                  g.need(b'scroll-effects.' not in head and b'ks-scroll-motion' not in head,'Conflicting existing scroll assets: '+rel)
-                  stage[rel]=head+tag+b'\n'+sep+body
-                  g.need(stage[rel].replace(tag+b'\n',b'',1)==old,'Non-head bytes changed: '+rel)
+              matches=[known for known in previous_tags|{tag} if known in head]
+              g.need(len(matches)<=1 and (not matches or head.count(matches[0])==1),'Duplicate tags: '+rel)
+              clean=head.replace(matches[0],b'',1) if matches else head
+              g.need(b'scroll-effects.' not in clean and b'ks-scroll-motion' not in clean,'Conflicting existing scroll assets: '+rel)
+              stage[rel]=(head.replace(matches[0],tag,1) if matches else head+tag+b'\n')+sep+body
+              g.need(stage[rel].partition(b'</head>')[2]==body and stage[rel].partition(b'</head>')[0].count(tag)==1,'Head/body verification failed: '+rel)
           g.record(Path(os.environ['RUNNER_TEMP'])/'kanto-scroll-effects',before,stage)
           print('PASS: 24 pages, 2 shared assets, every existing non-head byte preserved')
           if os.environ['PUBLISH']!='true':

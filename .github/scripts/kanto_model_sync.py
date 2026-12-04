@@ -267,7 +267,9 @@ def sync_spot_title(rel, live, source):
 # Sync only explicitly allowed SEO head fields; keep scripts, robots, canonical and
 # all other page bytes intact. Older source artifacts without OGP remain supported.
 SEO_PROPERTIES=('og:type','og:site_name','og:title','og:description','og:url','og:locale')
-SEO_HOME_TITLE='関東の波情報・予報 BEST9｜関東サーファーKS'
+SEO_HOME_TITLE='関東の波情報・波予報｜茨城・千葉・湘南｜関東サーファーKS'
+SEO_HOME_LEGACY_TITLE='関東の波情報・予報 BEST9｜関東サーファーKS'
+SEO_HOME_LEGACY_DESC='湘南・茨城・千葉の9地点を比較できる今日・明日のモデル波予想ランキング。各ポイントの波高・風・参考潮位・10日間予報と外部ライブカメラ案内（周辺・会員制を含む）。'
 
 class MetadataLocator(TitleLocator):
     def __init__(self,page):
@@ -315,7 +317,7 @@ SEO_REGIONS={'kugenuma':'湘南','yuigahama':'湘南','oarai-onuki':'茨城','ka
 
 def seo_expected(rel):
     if rel=='index.html':
-        return SEO_HOME_TITLE,'湘南・茨城・千葉の9地点を比較できる今日・明日のモデル波予想ランキング。各ポイントの波高・風・参考潮位・10日間予報と外部ライブカメラ案内（周辺・会員制を含む）。'
+        return SEO_HOME_TITLE,'茨城・千葉・湘南の主要サーフポイント9地点の波情報を毎日更新。今日・明日のモデル波予想ランキング、波高・周期・風向風速・参考潮位・10日間予報と外部ライブカメラ案内（周辺・会員制を含む）。'
     slug=rel.removeprefix('spots/').removesuffix('/index.html')
     if slug not in SPOT_NAMES or rel!=f'spots/{slug}/index.html':
         raise RuntimeError('Unexpected SEO path '+rel)
@@ -331,6 +333,14 @@ def sync_seo_metadata(rel,live,source):
         if 'canonical' not in fields or fields['canonical'][2]!=canonical or 'description' not in fields:
             raise RuntimeError('Unexpected canonical/description '+rel)
     present=set(SEO_PROPERTIES)&set(src)
+    if rel=='index.html' and single_title(source)[2]==('<title>'+SEO_HOME_LEGACY_TITLE+'</title>').encode():
+        if present:
+            legacy={'description':SEO_HOME_LEGACY_DESC,'og:type':'website','og:site_name':'関東サーファーKS',
+                    'og:title':SEO_HOME_LEGACY_TITLE,'og:description':SEO_HOME_LEGACY_DESC,'og:url':canonical,'og:locale':'ja_JP'}
+            if present!=set(SEO_PROPERTIES) or any(src.get(k,(None,None,None))[2]!=v for k,v in legacy.items()):
+                raise RuntimeError('Inconsistent legacy homepage SEO metadata')
+        return live  # old artifacts never revert a newly released homepage
+
     if not present:
         allowed_titles={('<title>'+expected_title+'</title>').encode()}
         if rel=='index.html':
@@ -439,7 +449,64 @@ def title_self_test():
         raise AssertionError('Unsafe title update accepted')
     print('PASS: nine spot titles, idempotence, homepage preservation, invalid source/path/duplicate rejected')
 
+HOME_H1_OLD='<h1>関東9地点の波予報</h1>'.encode()
+HOME_H1_NEW='<h1>茨城・千葉・湘南のサーフィン波情報・波予報</h1>'.encode()
+HOME_REGION_START=b'<!-- KS-HOME-REGION:START -->'
+HOME_REGION_END=b'<!-- KS-HOME-REGION:END -->'
+HOME_REGION_PATTERN=re.compile(re.escape(HOME_REGION_START)+b'.*?'+re.escape(HOME_REGION_END),re.S)
+
+def regional_section(page):
+    matches=HOME_REGION_PATTERN.findall(page)
+    if page.count(HOME_REGION_START)!=page.count(HOME_REGION_END) or len(matches)!=page.count(HOME_REGION_START) or len(matches)>1:
+        raise RuntimeError('Broken homepage regional article markers')
+    return matches[0] if matches else None
+
+def sync_home_region(rel,live,source):
+    if rel!='index.html':
+        if regional_section(source) is not None:
+            raise RuntimeError('Unexpected regional article on spot page')
+        return live
+    section=regional_section(source)
+    if section is None:
+        return live
+    if source.count(HOME_H1_NEW)!=1 or len(re.findall(br'<h1(?:\s[^>]*)?>',source,re.I))!=1:
+        raise RuntimeError('Unexpected source homepage H1')
+    if any(section.count(('href="/spots/'+slug+'/"').encode())!=1 for slug in SPOT_NAMES) or len(re.findall(br'<a\s',section))!=9:
+        raise RuntimeError('Unexpected regional article links')
+    if any(x in section.lower() for x in (b'<script',b'<iframe',b'<style',b'<h1',b'javascript:',b'data-forecast')):
+        raise RuntimeError('Unexpected regional article content')
+    if len(re.findall(br'<h1(?:\s[^>]*)?>',live,re.I))!=1 or live.count(HOME_H1_OLD)+live.count(HOME_H1_NEW)!=1:
+        raise RuntimeError('Unexpected production homepage H1')
+    old=regional_section(live)
+    result=live.replace(HOME_H1_OLD,HOME_H1_NEW,1)
+    if old is not None:
+        result=result.replace(old,section,1)
+    else:
+        if result.count(b'</main>')!=1 or result.index(b'</main>')<result.index(b'<!-- KS-MODEL:ranking:END -->'):
+            raise RuntimeError('Unsafe homepage article insertion point')
+        result=result.replace(b'</main>',section+b'\n</main>',1)
+    if regional_section(result)!=section or result.count(HOME_H1_NEW)!=1:
+        raise RuntimeError('Homepage article verification failed')
+    return result
+
+def regional_self_test():
+    links=b''.join(('<a href="/spots/'+slug+'/">'+name+'</a>').encode() for slug,name in SPOT_NAMES.items())
+    section=HOME_REGION_START+b'<section>'+links+b'</section>'+HOME_REGION_END
+    live=b'<main>'+HOME_H1_OLD+b'<!-- KS-MODEL:ranking:END --><p>keep</p></main>'
+    source=live.replace(HOME_H1_OLD,HOME_H1_NEW).replace(b'</main>',section+b'</main>')
+    updated=sync_home_region('index.html',live,source)
+    assert updated==live.replace(HOME_H1_OLD,HOME_H1_NEW).replace(b'</main>',section+b'\n</main>')
+    assert sync_home_region('index.html',updated,source)==updated
+    assert sync_home_region('index.html',updated,live)==updated
+    for broken in (source.replace(HOME_REGION_END,b''), source.replace(b'/spots/kugenuma/',b'/bad/'),source.replace(HOME_H1_NEW,HOME_H1_OLD)):
+        try: sync_home_region('index.html',live,broken)
+        except RuntimeError: continue
+        raise AssertionError('Unsafe homepage article accepted')
+    print('PASS: homepage regional article, nine links, idempotence and no legacy regression')
+
+
 def self_test():
+    regional_self_test()
     title_self_test()
     metadata_self_test()
     candidates = iter([None, None, {'id': 123}])
@@ -515,6 +582,7 @@ def guarded_sync(source,tmp):
             raise RuntimeError('Home chart not removed')
         new=sync_spot_title(rel,new,source[rel])
         new=sync_seo_metadata(rel,new,source[rel])
+        new=sync_home_region(rel,new,source[rel])
         (stage/rel).write_bytes(new)
     for rel in DATA:(stage/rel).write_bytes(source[rel])
     if len([p for p in stage.rglob('*') if p.is_file()])!=20:

@@ -1,0 +1,109 @@
+name: Okinawa Search Console verification file
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/okinawa-search-console-proof-20261204.yml']
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main revision
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: deploy-okinawa-only
+  cancel-in-progress: false
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Validate or publish only the approved Okinawa verification file
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          OS_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          OS_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$APPROVED_SHA" = "$GITHUB_SHA"
+          fi
+          python3 - <<'PY'
+          import ftplib
+          import hashlib
+          import io
+          import os
+          import ssl
+          import time
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          name = "google10b52f5d3ce8d9fd.html"
+          body = ("google-site-verification: " + name).encode("ascii")
+          if len(body) != 53 or hashlib.sha256(body).hexdigest() != "b32eb4967de3564973298160e9c2e4d7e39d86e60a30436a6b5c1d93f9698a72":
+              raise RuntimeError("Uploaded proof bytes differ")
+          if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch":
+              print("PASS: exact downloaded proof bytes")
+              raise SystemExit(0)
+          root = "/okinawa"
+          origin = "https://okinawa.rss7.net/"
+          temporary = "." + name + ".ks-proof-stage"
+
+          def need(ok, note):
+              if not ok:
+                  raise RuntimeError(note)
+
+          def get_public(route, allow_missing=False):
+              try:
+                  req = Request(origin + route + "?ks_proof=" + str(time.time_ns()), headers={"Cache-Control": "no-cache"})
+                  with urlopen(req, timeout=20) as res:
+                      need(res.status == 200 and res.url.split("?")[0] == origin + route, "Unexpected public route")
+                      return res.read(1_000_001)
+              except HTTPError as e:
+                  if allow_missing and e.code == 404:
+                      return None
+                  raise
+
+          with ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=25) as ftp:
+              ftp.connect("ftp.lolipop.jp", 21)
+              ftp.login(os.environ["OS_FTP_USER"], os.environ["OS_FTP_PASSWORD"])
+              ftp.prot_p()
+              ftp.cwd(root)
+              need(ftp.pwd().rstrip("/") == root, "Wrong FTPS root")
+              entries = dict(ftp.mlsd())
+              need(all(entries.get(p, {}).get("type") == "dir" for p in ("spots", "data")), "Wrong Okinawa folder")
+              need(b"https://okinawa.rss7.net/" in get_public(""), "Wrong Okinawa live site")
+
+              def read_one(p):
+                  out = io.BytesIO()
+                  ftp.retrbinary("RETR " + p, out.write)
+                  return out.getvalue()
+
+              first = get_public(name, allow_missing=True)
+              if name in entries:
+                  need(entries[name].get("type") == "file" and read_one(name) == first == body, "Existing verification file differs")
+                  print("PASS: proof already exists and public bytes match")
+                  raise SystemExit(0)
+              need(first is None and temporary not in entries, "Unexpected existing target or staging file")
+              owned_stage = False
+              renamed = False
+              try:
+                  owned_stage = True
+                  ftp.storbinary("STOR " + temporary, io.BytesIO(body))
+                  need(read_one(temporary) == body, "Staged verification bytes differ")
+                  need(name not in dict(ftp.mlsd()), "Target appeared during verification")
+                  ftp.rename(temporary, name)
+                  renamed = True
+                  need(read_one(name) == get_public(name) == body, "Public verification bytes differ")
+                  print("PUBLISH OK: exact single Okinawa verification file via HTTPS")
+              except Exception:
+                  if renamed and read_one(name) == body:
+                      ftp.delete(name)
+                  raise
+              finally:
+                  if owned_stage and temporary in dict(ftp.mlsd()):
+                      ftp.delete(temporary)
+          PY

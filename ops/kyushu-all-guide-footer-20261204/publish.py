@@ -1,12 +1,14 @@
-"""Add exactly one same-site Kyushu guide link to each existing public footer."""
+"""Add the 13 direct guide links to each existing public Kyushu footer."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import ftplib
 import importlib.util
+import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import ssl
+from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("kyushu_base", HERE.parent / "kyushu-surf-guide-20261203" / "publish.py")
@@ -50,6 +52,25 @@ def patch(path, raw):
     updated = footer.replace(FOOT, block + FOOT, 1)
     check(updated.replace(block, b'', 1) == footer, "Non-additive difference: " + path)
     return prefix + b"<footer " + updated + b"</footer>" + suffix
+
+def clean_stage(ftp, stage, owned):
+    check(stage in owned, "Refusing to remove a staging file not owned by this run")
+    if base.find(ftp, stage) is not None:
+        ftp.delete(PurePosixPath(stage).name)
+    check(base.find(ftp, stage) is None, "Staging cleanup not verified: " + stage)
+    owned.remove(stage)
+
+def store(ftp, path, data, owned):
+    check(path in TARGETS, "Write not allowlisted")
+    stage = f"{path}.{uuid4().hex}.ksguide-stage"
+    name, stage_name = PurePosixPath(path).name, PurePosixPath(stage).name
+    check(base.find(ftp, stage) is None, "Existing staging file: " + stage)
+    owned.add(stage)
+    ftp.storbinary("STOR " + stage_name, io.BytesIO(data))
+    check(base.read(ftp, stage) == data, "Staged bytes mismatch: " + path)
+    ftp.rename(stage_name, name)
+    check(base.read(ftp, path) == data, "FTPS byte check failed: " + path)
+    clean_stage(ftp, stage, owned)
 
 def snapshot(paths):
     ordered = sorted(paths)
@@ -99,11 +120,14 @@ def run(mode):
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(data)
         touched = []
+        owned = set()
         try:
             for p in sorted(TARGETS, key=lambda s: (s == "index.html", s)):
                 check(base.read(ftp, p) == before[p], "Concurrent change: " + p)
+                if before[p] == after[p]:
+                    continue
                 touched.append(p)
-                base.store(ftp, p, after[p])
+                store(ftp, p, after[p], owned)
             final = snapshot(TARGETS | KEEP)
             for p in TARGETS:
                 check(final[p] == after[p], "Public footer mismatch: " + p)
@@ -123,13 +147,20 @@ def run(mode):
                     try:
                         current = base.find(retry, p)
                         if current == after[p]:
-                            base.store(retry, p, before[p])
+                            store(retry, p, before[p], owned)
                         check(base.find(retry, p) == before[p] == base.public(p), "Rollback verification failed: " + p)
                     except Exception:
                         failed.append(p)
             finally:
                 if retry is not ftp:
                     retry.close()
+            if owned:
+                try:
+                    with connect() as cleanup:
+                        for stage in sorted(owned):
+                            clean_stage(cleanup, stage, owned)
+                except Exception:
+                    failed.extend(sorted(owned))
             print("Rollback " + ("needs review: " + ", ".join(failed) if failed else "verified"), flush=True)
             raise
 

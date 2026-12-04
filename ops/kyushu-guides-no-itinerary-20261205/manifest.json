@@ -1,0 +1,20 @@
+{
+  "source": "95b5e5d7e51a0102e5a04624600a950143e13ef8",
+  "sha256": {
+    "fragments/guide/index.html": "e60800b9ce3a84f4f42568393279818f6f0581a6923a76c1ddc4767c82441798",
+    "fragments/guide/aoshima/index.html": "a6e3913b4f379907abd8b6573a4aff4944d1b0afdf479e2498f42e156014822a",
+    "fragments/guide/eguchihama/index.html": "b415b7aa52182e342e1f9fd40e793e11aa21e33a7d26d885a898b9de27c24445",
+    "fragments/guide/hatsu/index.html": "d5108b405f2a4d2c0fc188a86d875081811c40d089a67a017970d24d849eeb3e",
+    "fragments/guide/hitotsuba/index.html": "c4841d4bdec5b05bbee55bc4df16a2738605f9785c1b50b2dce4521f1faadc55",
+    "fragments/guide/ikuragahama/index.html": "7cdcf7908ebb1367791c3a931ad0f263e3a53229dbc3821ac332559f0ef9f2a5",
+    "fragments/guide/kanegahama/index.html": "6790a805cdb0c6572ec521676ec4c93610014f2133af4376d1e694fc58d33f9a",
+    "fragments/guide/keya/index.html": "92d72cbf7c1610e1f58b275150ca52c6eb2150ab8a65c6943ec654b6162cca18",
+    "fragments/guide/kizakihama/index.html": "343c76ade1f055536364ffd8f92ca3d833056283816d76b700e949cd2b6b7e65",
+    "fragments/guide/koigaura/index.html": "aadf7862cd9c79ae78ce8bbdf2318391088c48c742fcac6bb2693e882b0a74a8",
+    "fragments/guide/mitoma/index.html": "ef89d32de1d0af05c7598dee7b1ec20eb2ea9c59079be3ebc38e7adaeabdf9f5",
+    "fragments/guide/okuragahama/index.html": "8b502f2d473ba695caa4e79977a7fbdd431ef4e702ddc52db441f7f04172d409",
+    "fragments/guide/tategami/index.html": "98f46e221324703b6407dd70a2a2c48987789429fbee18bd92152390c6b02e06",
+    "fragments/guide/umegahama/index.html": "7c8f111f77361ec4271a61055aeec60edff5c7f82eeb375656434c28dbdcbfb0",
+    "assets/ks-guide-no-itinerary-v1.css": "61a9205043a427941979adf31c6da13c3a4d61894bf7d871dbc3c692aa8d59eb"
+  }
+}

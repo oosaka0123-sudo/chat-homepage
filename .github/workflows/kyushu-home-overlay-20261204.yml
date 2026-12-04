@@ -1,0 +1,55 @@
+name: Kyushu homepage overlay release
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-home-overlay-20261204/**', '.github/workflows/kyushu-home-overlay-20261204.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-overlay-validation-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline release validation
+        run: |
+          python3 -E ops/kyushu-home-overlay-20261204/publish.py test
+          node --check ops/kyushu-home-overlay-20261204/site/assets/ky-home-overlay.js
+      - name: Confirm pinned main revision
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Apply verified Kyushu-only release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: python3 -E ops/kyushu-home-overlay-20261204/publish.py "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: kyushu-homepage-before-overlay
+          path: kyushu-overlay-rollback/
+          if-no-files-found: ignore
+          retention-days: 7

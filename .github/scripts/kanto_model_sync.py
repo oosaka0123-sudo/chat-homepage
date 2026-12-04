@@ -25,7 +25,6 @@ PAGES = [('index.html','ranking')] + [(f'spots/{slug}/index.html',slug.replace('
 DATA = [f'data/{id}.json' for id in IDS] + ['data/index.json']
 FILES = [rel for rel, _ in PAGES] + DATA
 assert len(FILES) == 20 and len(set(FILES)) == 20
-NOW = dt.datetime.now(dt.timezone.utc)
 JST = dt.timezone(dt.timedelta(hours=9))
 TOKEN = os.environ.get('GH_TOKEN', '')
 FTP_USER = os.environ.get('FTP_USER', '')
@@ -48,13 +47,14 @@ def api(route):
     return json.loads(request('https://api.github.com/repos/'+REPO+'/'+route,auth=True))
 
 def selected_build():
+    now = dt.datetime.now(dt.timezone.utc)
     latest=api('commits/main')['sha']
     tree=api('git/commits/'+latest)['tree']['sha']
     runs=api('actions/workflows/deploy-pages.yml/runs?per_page=30')['workflow_runs']
     valid=[]
     for r in runs:
         started=dt.datetime.fromisoformat(r['created_at'].replace('Z','+00:00'))
-        if r['conclusion']=='success' and dt.timedelta(0)<=NOW-started<dt.timedelta(hours=5):
+        if r['conclusion']=='success' and dt.timedelta(0)<=now-started<dt.timedelta(hours=5):
             valid.append(r)
     for r in valid:
         if r['head_sha']==latest and r['head_branch']=='main' and r['event']!='pull_request':
@@ -66,6 +66,18 @@ def selected_build():
             print('SOURCE FALLBACK: exact same Git tree as current main; PR build independently verified')
             return r
     return None
+
+def wait_for_build(select=selected_build, pause=time.sleep, attempts=5, delay=45):
+    """Bounded retries for build/publisher scheduling races; never report a skipped publish as success."""
+    for attempt in range(attempts):
+        result = select()
+        if result is not None:
+            return result
+        if attempt + 1 < attempts:
+            print(f'::warning::No current verified Pages build (attempt {attempt + 1}/{attempts}); retrying', flush=True)
+            pause(delay)
+    raise RuntimeError('No successful current-main Pages build after retries; prior production preserved')
+
 
 def source_artifact(r):
     items=api(f'actions/runs/{r["id"]}/artifacts')['artifacts']
@@ -87,11 +99,12 @@ def extract_member(archive,rel):
     return archive.extractfile(matches[0]).read()
 
 def ensure_valid(source):
+    now = dt.datetime.now(dt.timezone.utc)
     model=json.loads(source['data/model-ranking.json'].decode('utf-8'))
     generated=dt.datetime.fromisoformat(model['generated_at'].replace('Z','+00:00'))
-    if generated.tzinfo is None or not dt.timedelta(0)<=NOW-generated<dt.timedelta(hours=5):
+    if generated.tzinfo is None or not dt.timedelta(0)<=now-generated<dt.timedelta(hours=5):
         raise RuntimeError('Generated model timestamp is stale or future')
-    today=NOW.astimezone(JST).date()
+    today=now.astimezone(JST).date()
     if model['today']['date']!=today.isoformat() or model['tomorrow']['date']!=(today+dt.timedelta(days=1)).isoformat():
         raise RuntimeError('Date mismatch between website and model')
     for key in ('today','tomorrow'):
@@ -429,6 +442,19 @@ def title_self_test():
 def self_test():
     title_self_test()
     metadata_self_test()
+    candidates = iter([None, None, {'id': 123}])
+    delays = []
+    assert wait_for_build(lambda: next(candidates), delays.append, attempts=3, delay=1) == {'id': 123}
+    assert delays == [1, 1]
+    delays.clear()
+    try:
+        wait_for_build(lambda: None, delays.append, attempts=3, delay=1)
+    except RuntimeError as exc:
+        assert 'prior production preserved' in str(exc)
+    else:
+        raise AssertionError('Skipped publish must fail')
+    assert delays == [1, 1]
+    print('PASS: bounded source retry, recovery and fail-closed exhaustion')
     def fixture(value):
         return {f'data/{spot}.json':json.dumps({'spot':{'id':spot},'generated_at':value}).encode() for spot in IDS}
     old=fixture('2026-11-28T08:00:00Z')
@@ -529,10 +555,7 @@ def main():
     if sys.argv[1:]==['--self-test']:
         return
     assert TOKEN and FTP_USER and FTP_PASSWORD, 'Existing action token and FTPS secrets required'
-    r=selected_build()
-    if r is None:
-        print('::warning::SKIP: no successful main Pages build within five hours; prior production preserved')
-        return
+    r=wait_for_build()
     print('Using exact verified source Pages run',r['id'],'commit',r['head_sha'][:12])
     with source_artifact(r) as archive:
         source={rel:extract_member(archive,rel) for rel in FILES}

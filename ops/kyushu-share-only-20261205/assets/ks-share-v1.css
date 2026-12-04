@@ -1,0 +1,8 @@
+/* Shared page sharing action, within normal document flow. */
+.ks-share{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin:0 auto 18px;padding:0 8px;font:12px/1.5 system-ui,sans-serif}
+.ks-share-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 14px;border:1px solid var(--line2);border-radius:7px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}
+.ks-share-button:hover{border-color:#ff9c53;color:#ff9c53}.ks-share-button:disabled{opacity:.65;cursor:wait}.ks-share [data-share-status]{color:var(--muted)}
+
+/* Same guide entry in the common hamburger on all guide-enabled pages. */
+.menu nav .ks-guide-menu-link{grid-column:auto;display:flex;align-items:center;min-height:44px;padding:8px 10px;border:1px solid var(--wave);border-radius:7px;text-decoration:none;font-weight:inherit}
+.menu nav .ks-guide-menu-link:focus-visible{outline:2px solid var(--text);outline-offset:2px}

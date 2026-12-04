@@ -1,0 +1,59 @@
+name: Kyushu scoped guide revision release
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-guides-no-itinerary-20261205/**', '.github/workflows/kyushu-guides-no-itinerary-20261205.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify or update the fourteen guide bodies only
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        description: Exact main commit to use for this run
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-guide-validation-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release scope without connecting to production
+        run: |
+          python3 -E ops/kyushu-guides-no-itinerary-20261205/publish.py test
+
+      - name: Confirm pinned main before accessing the Kyushu release destination
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Run approved Kyushu-only operation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: |
+          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          python3 -E ops/kyushu-guides-no-itinerary-20261205/publish.py "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: kyushu-guide-previous-production
+          path: kyushu-guide-no-itinerary-backup/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -19,13 +19,13 @@ function Note([string]$message) {
     Add-Content -LiteralPath $log -Value $line -Encoding UTF8
     Write-Output $line
 }
-function Gh([string[]]$Arguments) {
-    $output = & gh @Arguments
+function Invoke-KsGitHub([string[]]$Arguments) {
+    $output = & gh.exe @Arguments
     if ($LASTEXITCODE -ne 0) { throw 'GitHub CLI request failed' }
     return $output
 }
 function Runs([string]$repo,[string]$workflow) {
-    return @(Gh @('run','list','-R',$repo,'--workflow',$workflow,'--branch','main','--limit','15','--json','databaseId,status,conclusion,createdAt,headSha') | ConvertFrom-Json)
+    return @(Invoke-KsGitHub @('run','list','-R',$repo,'--workflow',$workflow,'--branch','main','--limit','15','--json','databaseId,status,conclusion,createdAt,headSha') | ConvertFrom-Json)
 }
 try {
     $dates = @()
@@ -47,13 +47,13 @@ try {
     if (@($p | Where-Object {$_.status -ne 'completed'}).Count) { Note 'Publisher already active'; exit 0 }
     $b = Runs $source '358167518'
     if (@($b | Where-Object {$_.status -ne 'completed'}).Count) { Note 'Source build already active'; exit 0 }
-    $sha = (Gh @('api',('repos/'+$source+'/commits/main'),'--jq','.sha')).Trim()
+    $sha = (Invoke-KsGitHub @('api',('repos/'+$source+'/commits/main'),'--jq','.sha')).Trim()
     $ready = $b | Where-Object {$_.conclusion -eq 'success' -and $_.headSha -eq $sha -and [DateTimeOffset]::Parse($_.createdAt) -gt $now.AddMinutes(-90) -and [DateTimeOffset]::Parse($_.createdAt) -gt $oldest} | Select-Object -First 1
     if ($ready) {
-        $result = Gh @('workflow','run','432289517','-R',$publisher,'--ref','main')
+        $result = Invoke-KsGitHub @('workflow','run','432289517','-R',$publisher,'--ref','main')
         Note ('DISPATCH publisher '+($result -join ' '))
     } else {
-        $result = Gh @('workflow','run','358167518','-R',$source,'--ref','main')
+        $result = Invoke-KsGitHub @('workflow','run','358167518','-R',$source,'--ref','main')
         Note ('DISPATCH source '+($result -join ' '))
     }
     exit 0

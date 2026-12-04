@@ -1,0 +1,11 @@
+{
+  "reviewed_before": "f9e690b070c802a9d49f373a32d1f01bdef769ab5a30018f5a72c43efda79edb",
+  "reviewed_after": "1be152ccb6a11c44916a0c39d39e8efd5664bc09c1ae850802ad1e9fcad956b9",
+  "assets": {
+    "media/ko-home-01.mp4": "27e75d75f4579e3a33a3474d6c5cfb9fb3bb00c481676bf456f6a70075656872",
+    "media/ko-home-02.mp4": "a0c0c8ccc46fe27870a7d7237d873d84c3d99b31f8c116320538568fdca718b3",
+    "media/ko-home-03.mp4": "6297a9ccfba51ff044bf8dc12a8719e4ca5df46a61e04180fb7df47062c9ead8",
+    "media/ko-home-overlay-v1.css": "7ee87202d1f2b2644fa8abf345ec16d8d2abb3e5e4bf188c18a797cc7a89ffc1",
+    "media/ko-home-overlay-v1.js": "2831ecdee48709f53547e9dad1827991d391946b9fd42076b7e18063e34f026a"
+  }
+}

@@ -1,0 +1,49 @@
+name: Kanto homepage reorder videos
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kanto-reorder-home-videos-20261204/**', '.github/workflows/kanto-reorder-home-videos-20261204.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kanto-video-order-validation-{0}', github.event.pull_request.number) || 'kanto-best9-lolipop-production' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test exact playlist transform and reject drift
+        run: python3 -B ops/kanto-reorder-home-videos-20261204/publish.py test
+      - name: Verify main revision and apply Kanto-only playlist change
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          MODE: ${{ inputs.mode }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          python3 -B ops/kanto-reorder-home-videos-20261204/publish.py "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: kanto-home-video-order-backup
+          path: ${{ runner.temp }}/kanto-video-order-backup/index.html
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,58 @@
+/* Kyushu guide only; shares the site's palette and scroll assets. */
+.ks-guide-hero{background:radial-gradient(ellipse at 74% 80%,rgba(37,121,136,.32),transparent 58%),linear-gradient(148deg,#143f4d,#082331 75%);padding-inline:18px}
+.ks-guide-hero h1{font-size:clamp(27px,6vw,46px);overflow-wrap:anywhere}
+.ks-guide-lead{max-width:42rem;margin:auto;color:var(--muted);font:15px/1.75 system-ui,sans-serif}
+.ks-guide-actions,.ks-guide-jumps{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center}
+.ks-guide-hero .ks-guide-actions{justify-content:center;margin-top:1.15rem}
+.ks-guide-button,.ks-guide-jumps a{min-height:44px;display:inline-flex;align-items:center;padding:.55rem .95rem;border-radius:8px;text-decoration:none;font:600 14px/1.3 system-ui,sans-serif}
+.ks-guide-button{background:var(--text);color:var(--bg);border:1px solid var(--text)}
+.ks-guide-secondary{border-color:var(--line2);background:var(--panel);color:var(--text)}
+.ks-guide-jumps{justify-content:center;margin:1rem auto;width:min(calc(100% - 32px),var(--max))}
+.ks-guide-jumps a{border:1px solid var(--line2);color:var(--text);background:var(--panel)}
+.ks-guide-section{scroll-margin-top:20px}
+.ks-guide-section h2{font-size:clamp(22px,4vw,31px)}
+.ks-guide-grid{padding:14px 0 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+.ks-guide-card{background:linear-gradient(150deg,rgba(42,106,126,.24),rgba(9,35,48,.18));min-width:0}
+.ks-guide-card{display:flex;flex-direction:column}
+.ks-guide-card>a{height:auto;flex:1;min-height:135px;min-width:0}
+.ks-guide-card .ks-guide-label,.ks-guide-panel a{color:var(--text)}
+.ks-guide-card .ks-guide-label{margin-top:auto}
+.ks-guide-panel p{margin:.25rem 0 .8rem}
+.ks-guide-panel p:last-child{margin-bottom:0}
+.ks-guide-panel a{text-underline-offset:3px}
+.ks-guide-panel .ks-guide-actions a{display:inline-flex;align-items:center;min-height:44px;padding-inline:.2rem}
+.ks-guide-plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem}
+.ks-guide-plan h3{font-size:16px;color:var(--text);margin:0 0 .5rem}
+.ks-guide-faq details+details{border-top:1px solid var(--line)}
+.ks-guide-faq summary{min-height:44px;padding:.55rem 0;cursor:pointer;color:var(--text)}
+.ks-guide-card a:hover,.ks-guide-jumps a:hover,.ks-guide-secondary:hover{background:var(--panel)}
+.ks-guide-card a:focus-visible,.ks-guide-button:focus-visible,.ks-guide-jumps a:focus-visible,.ks-guide-panel a:focus-visible,.ks-guide-faq summary:focus-visible{outline:2px solid var(--text);outline-offset:-3px}
+.ks-guide-menu-link{grid-column:1/-1;font-weight:700}
+.ks-guide-entry{margin:1rem auto}
+
+/* Field guide: quick scan on mobile while retaining the existing guide typography. */
+.ks-guide-region-nav a{flex:0 1 auto}
+.ks-guide-area{font:14px/1.65 system-ui,sans-serif;color:var(--muted);margin:12px 0 0}
+.ks-guide-card .ks-guide-card-fact{font-size:13px;padding:.4rem 0;color:var(--text)}
+.ks-guide-summary{padding-top:10px;padding-bottom:0}
+.ks-guide-facts{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));margin:0 0 .75rem}
+.ks-guide-facts div,.ks-guide-trip-card{padding:.85rem 1rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);min-width:0}
+.ks-guide-facts dt{font:700 13px/1.4 system-ui,sans-serif;color:var(--text)}
+.ks-guide-facts dd{font:14px/1.6 system-ui,sans-serif;color:var(--muted);margin:.4rem 0 0;overflow-wrap:anywhere}
+.ks-guide-alert{margin:0;padding:.7rem .9rem;border-left:3px solid var(--wave);background:var(--soft);font:14px/1.75 system-ui,sans-serif}
+.ks-guide-trip-card a{display:inline-flex;min-height:44px;align-items:center}
+.ks-guide-map{color:var(--text);border:1px solid var(--line2);border-radius:6px;padding-inline:.65rem!important}
+
+/* Icons add visual cues without changing the guide typography. */
+.ks-guide-icon{display:inline-block;width:1em;height:1em;margin-inline-end:.45em;vertical-align:-.125em;flex:none;color:var(--wave)}
+.ks-guide-jumps .ks-guide-icon{margin-inline-end:.35em}
+
+/* Licensed archival photos retain aspect ratio and attribution. */
+.ks-guide-photo{margin:0 auto 1rem;width:100%;max-width:var(--max);min-width:0}
+.ks-guide-photo img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;background:var(--panel);border-radius:8px}
+.ks-guide-photo figcaption{font:12px/1.6 system-ui,sans-serif;color:var(--muted);padding:.5rem;overflow-wrap:anywhere}
+.ks-guide-photo figcaption a,.ks-guide-card .ks-guide-photo a{display:inline;min-height:0;height:auto;padding:0;color:var(--text);text-decoration:underline}
+.ks-guide-card .ks-guide-photo{margin:0}
+.ks-guide-card .ks-guide-photo img{max-height:180px}
+.ks-guide-coast-map{margin:.75rem 0;overflow-wrap:anywhere}
+.ks-guide-coast-map iframe{display:block;width:100%;height:clamp(240px,55vw,400px);border:0;border-radius:8px}

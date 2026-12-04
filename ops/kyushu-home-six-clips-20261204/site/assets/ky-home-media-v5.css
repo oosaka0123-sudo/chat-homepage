@@ -1,0 +1,6 @@
+/* Homepage only: mobile framing for the two new clips. */
+@media (max-aspect-ratio: 4/5){
+  .ky-overlay-home .ky-hero-videos video[data-clip="3"]{object-position:72% 50%}
+  .ky-overlay-home .ky-hero-videos video[data-clip="4"]{object-position:41% 50%}
+  .ky-overlay-home .ky-hero-videos video[data-clip="5"]{object-position:62% 50%}
+}

@@ -1,5 +1,5 @@
 """Kanto home overlay. Preserve current model/research and never write other pages."""
-import argparse, concurrent.futures, hashlib, json, os, sys, time
+import argparse, concurrent.futures, hashlib, json, os, re, sys, time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request,urlopen
@@ -19,7 +19,7 @@ def parts(raw):
     return raw.split(ANCHOR,1)
 def plan(raw,old,new):
     prefix,suffix=parts(raw)
-    need(prefix in (old,new),'Unreviewed change above ranking; do not overwrite')
+    need(re.sub(rb"[ \t]+(?=\n)",b"",prefix) in (old,new),'Unreviewed change above ranking; do not overwrite')
     output=new+ANCHOR+suffix
     need(parts(output)[1]==suffix and output.count(b'ko-full-hero')==1 and output.count(b'<title>')==1,'Scope mismatch')
     return output

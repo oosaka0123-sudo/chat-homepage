@@ -9,6 +9,9 @@ import os
 from pathlib import Path, PurePosixPath
 import ssl
 from uuid import uuid4
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("kyushu_base", HERE.parent / "kyushu-surf-guide-20261203" / "publish.py")
@@ -70,10 +73,31 @@ def store(ftp, path, data, owned):
     check(base.read(ftp, path) == data, "FTPS byte check failed: " + path)
     clean_stage(ftp, stage, owned)
 
+def read_public(path, optional=False):
+    """The shared reader's 2 MB limit still protects every non-video file."""
+    if path not in ASSETS or not path.endswith(".mp4"):
+        return base.public(path, allow_missing=optional)
+    url = base.HOME + base.route(path)
+    req = Request(url + "?ksaoshima=" + str(time.time_ns()),
+                  headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+    try:
+        with urlopen(req, timeout=24) as response:
+            check(response.status == 200 and response.geturl().split("?")[0] == url,
+                  "Unexpected video response URL or status: " + path)
+            check(response.headers.get_content_type() == "video/mp4", "Unexpected MP4 MIME: " + path)
+            raw = response.read(4_000_001)
+            check(len(raw) <= 4_000_000 and raw[4:8] == b"ftyp", "Invalid video response: " + path)
+            return raw
+    except HTTPError as error:
+        if optional and error.code in (404, 500):
+            return None
+        raise
+
+
 def snapshot(paths, optional=False):
     ordered = sorted(paths)
     with ThreadPoolExecutor(max_workers=6) as workers:
-        return dict(zip(ordered, workers.map(lambda path: base.public(path, allow_missing=optional), ordered)))
+        return dict(zip(ordered, workers.map(lambda path: read_public(path, optional), ordered)))
 def forecasts():
     for path, raw in snapshot({f"data/{s}.json" for s in base.SPOTS}).items():
         doc = json.loads(raw)
@@ -158,7 +182,7 @@ def run(mode):
                                 retry.delete(PurePosixPath(p).name)
                             else:
                                 store(retry, p, before[p], owned)
-                        check(base.find(retry, p) == before[p] == base.public(p, allow_missing=before[p] is None), "Rollback verification failed: " + p)
+                        check(base.find(retry, p) == before[p] == read_public(p, optional=before[p] is None), "Rollback verification failed: " + p)
                     except Exception:
                         failed.append(p)
             finally:

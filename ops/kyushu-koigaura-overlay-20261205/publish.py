@@ -28,9 +28,9 @@ KEEP = {"index.html","guide/koigaura/index.html","guide/index.html","spots/okura
 base.ROUTES = TARGETS | ASSETS
 BODY = b'<body class="ky-overlay-koigaura">'
 HEAD = b'<link rel="stylesheet" href="/assets/ky-koigaura-overlay-v1.css"><script type="module" src="/assets/ky-koigaura-overlay-v1.js"></script>'
-BEFORE = b'<main><section class="hero">'
-AFTER = b'<main><section class="hero ky-full-hero"><div class="ky-hero-image" aria-hidden="true"></div><video class="ky-koigaura-clip" muted playsinline preload="metadata" aria-hidden="true"></video><video class="ky-koigaura-clip" muted playsinline preload="none" aria-hidden="true"></video><div class="ky-hero-content">'
-START = re.compile(rb'<main><section class="hero">([\s\S]*?)</section>')
+MENU = re.compile(rb'<details class="menu">(?:(?!</details>)[\s\S])*?</details>')
+MENU_GUIDE_LIST = '<nav aria-label="ポイント一覧"><a href="/guide/">サーフガイド</a>'.encode()
+MENU_POINT_GUIDE = '<a href="/guide/koigaura/">恋ヶ浦ガイド</a>'.encode()
 END = re.compile(rb'<main><section class="hero ky-full-hero">[\s\S]*?</section>')
 CTA = '<a class="ky-hero-cta" href="#hourly">波・風・潮位の予報を見る <span aria-hidden="true">↓</span></a>'.encode()
 CREDIT = '<span class="ky-hero-credit">恋ヶ浦をイメージした映像・ライブではありません</span><button class="ky-koigaura-toggle" type="button" hidden>映像を一時停止</button>'.encode()
@@ -40,17 +40,20 @@ def patch(path, raw):
           raw.count(b'data-share-button')==1 and b'href="/guide/koigaura/"' in raw and
           b'/assets/ks-share-v1.js' in raw and raw.count(b'<details class="menu">')==1,
           "Unexpected live route; preserve forecast, menu and sharing")
-    if HEAD in raw and BODY in raw:
-        check(raw.count(HEAD)==raw.count(BODY)==1 and len(END.findall(raw))==1 and raw.count(CTA)==1,
-              "Different overlay already exists")
+    check(raw.count(HEAD)==raw.count(BODY)==1 and len(END.findall(raw))==1 and raw.count(CTA)==1,
+          "Point overlay is not the already-published version")
+    menus = MENU.findall(raw)
+    check(len(menus)==1, "Expected a single point menu")
+    menu = menus[0]
+    check(menu.count(MENU_GUIDE_LIST)==1, "Unexpected menu guide list structure")
+    if MENU_POINT_GUIDE in menu:
+        check(menu.count(b'href="/guide/koigaura/"')==1 and MENU_GUIDE_LIST+MENU_POINT_GUIDE in menu,
+              "The direct guide link is duplicated or in an unexpected position")
         return raw
-    check(raw.count(b'<body>')==1 and raw.count(b'</head>')==1 and
-          b'ky-koigaura-overlay' not in raw and len(START.findall(raw))==1 and
-          raw.count('恋ヶ浦の波情報'.encode())>=1, "Unexpected hero or body")
-    content=START.search(raw).group(1)
-    out=START.sub(lambda m:AFTER+content+CTA+b'</div>'+CREDIT+b'</section>',raw,count=1)
-    out=out.replace(b'<body>',BODY,1).replace(b'</head>',HEAD+b'</head>',1)
-    check(END.sub(lambda m:BEFORE+content+b'</section>',out,count=1).replace(BODY,b'<body>',1).replace(HEAD,b'',1)==raw,
+    check(b'href="/guide/koigaura/"' not in menu, "Different point guide link already exists in the menu")
+    updated = menu.replace(MENU_GUIDE_LIST, MENU_GUIDE_LIST+MENU_POINT_GUIDE,1)
+    out = MENU.sub(lambda _: updated,raw,count=1)
+    check(out.replace(MENU_GUIDE_LIST+MENU_POINT_GUIDE,MENU_GUIDE_LIST,1)==raw,
           "Unexpected unrelated markup edits")
     return out
 
@@ -62,7 +65,7 @@ def clean_stage(ftp, stage, owned):
     owned.remove(stage)
 
 def store(ftp, path, data, owned):
-    check(path in base.ROUTES, "Write not allowlisted")
+    check(path == PAGE, "Write not allowlisted; only the point HTML may change")
     stage = f"{path}.{uuid4().hex}.ksguide-stage"
     name, stage_name = PurePosixPath(path).name, PurePosixPath(stage).name
     check(base.find(ftp, stage) is None, "Existing staging file: " + stage)
@@ -105,9 +108,22 @@ def forecasts():
               bool(doc["marine"]["hourly"]["time"]) and bool(doc["weather"]["hourly"]["time"]),
               "Invalid forecast: " + path)
 def check_scope():
-    sample=b'<head>'+base.NOINDEX+b'</head><body><details class="menu"></details>'+BEFORE+'<h1>恋ヶ浦の波情報</h1>'.encode()+b'</section><div id="hourly"></div><footer data-share-button><a href="/guide/koigaura/">guide</a></footer><script src="/assets/ks-share-v1.js"></script>'
+    sample=(b'<head>'+base.NOINDEX+HEAD+b'</head>'+BODY+b'<details class="menu"><summary>menu</summary>'
+            +MENU_GUIDE_LIST+b'<a href="/spots/koigaura/">spot</a></nav></details>'
+            +b'<main><section class="hero ky-full-hero">'+CTA+b'</section><div id="hourly"></div>'
+            +b'<footer data-share-button><a href="/guide/koigaura/">guide</a></footer>'
+            +b'<script src="/assets/ks-share-v1.js"></script>')
     new=patch(PAGE,sample)
     check(new!=sample and patch(PAGE,new)==new,"Idempotence failed")
+    check(new.replace(MENU_GUIDE_LIST+MENU_POINT_GUIDE,MENU_GUIDE_LIST,1)==sample,
+          "The point link must be the only byte-level change")
+    for bad in (sample.replace(BODY,b'<body>'), sample.replace(MENU_GUIDE_LIST,b'<nav>')):
+        try:
+            patch(PAGE,bad)
+        except Exception:
+            pass
+        else:
+            raise ValueError("Unsafe existing markup was accepted")
     for n in ('01','02'):
         video=(HERE/f'assets/ky-koigaura-clip-{n}-v1.mp4').read_bytes()
         check(video[4:8]==b'ftyp' and 0<video.find(b'moov')<video.find(b'mdat') and len(video)<4_000_000,'Video must be fast-start, verified MP4')
@@ -117,7 +133,7 @@ def check_scope():
 def run(mode):
     check_scope()
     if mode == "test":
-        print("PASS: one two-video overlay; preserved forecast, navigation, sharing and page metadata.")
+        print("PASS: one direct Koigaura menu link; other markup and existing overlay preserved.")
         return
     check(os.environ.get("CONFIRM_KYUSHU") == "kyushu.rss7.net", "Unexpected domain")
     def connect():
@@ -129,30 +145,29 @@ def run(mode):
     with connect() as ftp:
         public = snapshot(TARGETS | KEEP)
         before = {p: public[p] for p in TARGETS}
-        before.update(snapshot(ASSETS, optional=True))
+        before.update(snapshot(ASSETS))
         new_assets={p:(HERE / p).read_bytes() for p in ASSETS}
         for p in ASSETS:
-            check(before[p] in (None,new_assets[p]), 'Versioned overlay asset conflict: '+p)
+            check(before[p] == new_assets[p], 'Already-published overlay asset must be unchanged: '+p)
         check(b'User-agent:' in public['robots.txt'], 'Unexpected robots file')
         for p in sorted(base.ROUTES):
             check(base.find(ftp, p) == before[p], "HTTPS and FTPS disagree: " + p)
         after = {p: patch(p, before[p]) for p in TARGETS} | new_assets
         forecasts()
-        print("PREFLIGHT OK: one Koigaura HTML route, five assets and protected resources.", flush=True)
+        print("PREFLIGHT OK: one Koigaura point menu link; five existing assets identical.", flush=True)
         if mode == "preflight":
             return
         backup = Path("kyushu-koigaura-before")
         backup.mkdir(exist_ok=False)
-        for p, data in before.items():
-            if data is None:
-                continue
+        for p in TARGETS:
+            data = before[p]
             f = backup / p
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(data)
         touched = []
         owned = set()
         try:
-            for p in sorted(base.ROUTES, key=lambda s: (s not in ASSETS, s == PAGE, s)):
+            for p in sorted(TARGETS):
                 check(base.find(ftp, p) == before[p], "Concurrent change: " + p)
                 if before[p] == after[p]:
                     continue
@@ -164,7 +179,7 @@ def run(mode):
             for p in KEEP:
                 check(final[p] == public[p], "Protected asset changed: " + p)
             forecasts()
-            print("PUBLISH OK: Koigaura overlay verified; forecast, sharing, guide and other protected routes unchanged.", flush=True)
+            print("PUBLISH OK: Koigaura direct menu guide link verified; forecast, existing assets, guide and protection unchanged.", flush=True)
         except Exception:
             retry = ftp
             try:
@@ -177,11 +192,7 @@ def run(mode):
                     try:
                         current = base.find(retry, p)
                         if current == after[p]:
-                            if before[p] is None:
-                                check(p in ASSETS, "Only run-created assets may be removed")
-                                retry.delete(PurePosixPath(p).name)
-                            else:
-                                store(retry, p, before[p], owned)
+                            store(retry, p, before[p], owned)
                         check(base.find(retry, p) == before[p] == read_public(p, optional=before[p] is None), "Rollback verification failed: " + p)
                     except Exception:
                         failed.append(p)

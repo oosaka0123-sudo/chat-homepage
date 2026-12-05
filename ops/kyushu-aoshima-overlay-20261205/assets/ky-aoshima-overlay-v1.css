@@ -38,3 +38,5 @@ html:has(.ky-overlay-aoshima dialog[open]){overflow:hidden}
 .ky-aoshima-toggle[hidden]{display:none}
 .ky-overlay-aoshima .ky-hero-credit{right:auto;left:18px}
 @media(prefers-reduced-motion:reduce){.ky-aoshima-clip{display:none;transition:none}}
+
+@media(max-width:600px){.ky-overlay-aoshima .ky-hero-credit{bottom:max(76px,calc(env(safe-area-inset-bottom) + 58px));max-width:calc(100% - 36px)}}

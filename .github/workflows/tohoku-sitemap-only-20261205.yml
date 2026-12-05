@@ -1,0 +1,56 @@
+name: Tohoku sitemap-only guarded repair
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/tohoku-sitemap-only-20261205/**'
+      - '.github/workflows/tohoku-sitemap-only-20261205.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only FTPS preflight or approved add-only sitemap repair
+        type: choice
+        required: true
+        options: [preflight, publish]
+        default: preflight
+      approved_sha:
+        description: Exact main commit approved for this run
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('tohoku-sitemap-test-{0}', github.event.pull_request.number) || 'tohoku-domain-bootstrap' }}
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.event_name == 'pull_request' || (github.actor == 'oosaka0123-sudo' && github.repository == 'oosaka0123-sudo/chat-homepage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test no-overwrite, preflight, rollback, and exact XML scope offline
+        run: python3 -E ops/tohoku-sitemap-only-20261205/release.py test
+      - name: Confirm exact approved main commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Run the exact Tohoku-only approved operation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_TOHOKU: tohoku.rss7.net
+        run: |
+          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          python3 -E ops/tohoku-sitemap-only-20261205/release.py "$MODE"

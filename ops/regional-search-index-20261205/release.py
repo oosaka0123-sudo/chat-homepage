@@ -133,6 +133,21 @@ def rewrite(raw, url):
     return updated, parser.assets
 
 
+KYUSHU_PUBLIC_FOOTER = "KYUSHU SURFER KS".encode()
+KYUSHU_PREVIEW_FOOTER = "KYUSHU SURFER KS · 開発プレビュー".encode()
+KYUSHU_PREVIEW_NOTICE = "現在は開発プレビューです。".encode()
+KYUSHU_PREVIEW_WORDS = "開発プレビュー".encode()
+
+
+def open_kyushu_public_copy(raw, path):
+    need(raw.count(KYUSHU_PREVIEW_FOOTER) <= 1 and raw.count(KYUSHU_PREVIEW_NOTICE) <= 1,
+         "Duplicate preview label: " + path)
+    out = raw.replace(KYUSHU_PREVIEW_FOOTER, KYUSHU_PUBLIC_FOOTER, 1)
+    out = out.replace(KYUSHU_PREVIEW_NOTICE, b"", 1)
+    need(KYUSHU_PREVIEW_WORDS not in out, "Unreviewed preview copy: " + path)
+    return out
+
+
 def make_robots(site, original, assets):
     need(original.replace(b"\r\n", b"\n").strip() == site.old_rule, "Existing robots.txt policy changed")
     newline = b"\r\n" if b"\r\n" in original else b"\n"
@@ -215,6 +230,8 @@ def make_plan(site, https, remote):
         need(remote.read(name) == raw, "FTPS/HTTPS page differs: " + path)
         originals[name] = raw
         updates[name], direct = rewrite(raw, site.origin + path)
+        if site.name == "kyushu":
+            updates[name] = open_kyushu_public_copy(updates[name], path)
         assets.update(direct)
     for path in site.protected:
         data = https[path]
@@ -428,7 +445,8 @@ def run(site, mode, approved, folder, factory=connect, getter=public):
                     if attempt == 2:
                         raise
                     time.sleep(2 ** attempt)
-            print(f"PUBLISH OK {site.name}: {len(site.paths)} exact metadata-only routes; "
+            scope = "metadata and exact preview labels" if site.name == "kyushu" else "metadata only"
+            print(f"PUBLISH OK {site.name}: {len(site.paths)} exact routes ({scope}); "
                   "sitemap, protected routes and Google proof verified.", flush=True)
         except Exception:
             restore(site, factory, get, before, originals, updates, stages, attempted)

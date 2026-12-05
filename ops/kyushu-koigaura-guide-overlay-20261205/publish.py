@@ -36,6 +36,20 @@ END = re.compile(rb'<section class="hero ks-guide-hero ky-full-hero">[\s\S]*?</s
 CTA = '<a class="ky-hero-cta" href="#access">駐車場・アクセスを見る <span aria-hidden="true">↓</span></a>'.encode()
 CREDIT = '<span class="ky-hero-credit">恋ヶ浦をイメージした映像・ライブではありません</span><button class="ky-koigaura-guide-toggle" type="button" hidden>映像を一時停止</button>'.encode()
 
+PHOTO = re.compile(rb'<figure class="ks-guide-photo">[\s\S]*?</figure>')
+PHOTO_ASSET = b'https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6b/KoigauraBeach.JPG/960px-KoigauraBeach.JPG'
+PHOTO_SOURCE = b'https://commons.wikimedia.org/wiki/File:KoigauraBeach.JPG'
+
+def strip_obsolete_photo(raw):
+    figures = list(PHOTO.finditer(raw))
+    matches = [m for m in figures if PHOTO_ASSET in m.group() and PHOTO_SOURCE in m.group()]
+    check(len(matches) <= 1, "Duplicate target photo")
+    if not matches:
+        check(PHOTO_ASSET not in raw and PHOTO_SOURCE not in raw, "Unknown structure for requested photo")
+        return raw
+    m = matches[0]
+    return raw[:m.start()] + raw[m.end():]
+
 def patch(path, raw):
     check(path==PAGE and (raw.count(base.NOINDEX)==1 or (raw.count(b'content="index,follow"')==1 and raw.count(b'rel="canonical" href="https://kyushu.rss7.net/guide/koigaura/"')==1)) and raw.count(b'id="access"')==1 and
           raw.count(b'data-share-button')==1 and b'href="../../spots/koigaura/"' in raw and
@@ -44,7 +58,7 @@ def patch(path, raw):
     if HEAD in raw and BODY in raw:
         check(raw.count(HEAD)==raw.count(BODY)==1 and len(END.findall(raw))==1 and raw.count(CTA)==1,
               "Different overlay already exists")
-        return raw
+        return strip_obsolete_photo(raw)
     check(raw.count(b'<body>')==1 and raw.count(b'</head>')==1 and
           b'ky-koigaura-guide-overlay' not in raw and len(START.findall(raw))==1 and
           raw.count('恋ヶ浦サーフィンガイド'.encode())>=1, "Unexpected hero or body")
@@ -53,7 +67,7 @@ def patch(path, raw):
     out=out.replace(b'<body>',BODY,1).replace(b'</head>',HEAD+b'</head>',1)
     check(END.sub(lambda m:crumb+BEFORE+content+b'</section>',out,count=1).replace(BODY,b'<body>',1).replace(HEAD,b'',1)==raw,
           "Unexpected unrelated markup edits")
-    return out
+    return strip_obsolete_photo(out)
 
 def clean_stage(ftp, stage, owned):
     check(stage in owned, "Refusing to remove a staging file not owned by this run")
@@ -108,6 +122,8 @@ def forecasts():
 def check_scope():
     sample=b'<head>'+base.NOINDEX+b'</head><body><details class="menu"></details>'+('<nav class="ks-guide-jumps" aria-label="パンくず">guide</nav>').encode()+BEFORE+'<h1>恋ヶ浦サーフィンガイド</h1>'.encode()+b'</section><div id="access"></div><footer data-share-button><a href="../../spots/koigaura/">guide</a></footer><script src="/assets/ks-share-v1.js"></script>'
     new=patch(PAGE,sample)
+    photo=b'<figure class="ks-guide-photo"><img src="' + PHOTO_ASSET + b'"><figcaption><a href="' + PHOTO_SOURCE + b'">credit</a></figcaption></figure>'
+    check(patch(PAGE,new+photo)==new,"Target photo and caption only must disappear")
     check(new!=sample and patch(PAGE,new)==new,"Idempotence failed")
     for n in ('01','02'):
         video=(HERE/f'assets/ky-koigaura-guide-clip-{n}-v1.mp4').read_bytes()
@@ -133,13 +149,14 @@ def run(mode):
         before.update(snapshot(ASSETS, optional=True))
         new_assets={p:(HERE / p).read_bytes() for p in ASSETS}
         for p in ASSETS:
-            check(before[p] in (None,new_assets[p]), 'Versioned overlay asset conflict: '+p)
+            check(before[p] == new_assets[p], 'Existing media must stay unchanged: '+p)
+        check(HEAD in before[PAGE] and BODY in before[PAGE], 'Existing guide video overlay required')
         check(b'User-agent:' in public['robots.txt'], 'Unexpected robots file')
         for p in sorted(base.ROUTES):
             check(base.find(ftp, p) == before[p], "HTTPS and FTPS disagree: " + p)
         after = {p: patch(p, before[p]) for p in TARGETS} | new_assets
         forecasts()
-        print("PREFLIGHT OK: one Koigaura HTML route, five assets and protected resources.", flush=True)
+        print("PREFLIGHT OK: one Koigaura guide photo; existing media remain unchanged.", flush=True)
         if mode == "preflight":
             return
         backup = Path("kyushu-koigaura-guide-before")
@@ -165,7 +182,7 @@ def run(mode):
             for p in KEEP:
                 check(final[p] == public[p], "Protected asset changed: " + p)
             forecasts()
-            print("PUBLISH OK: Koigaura guide overlay verified; forecast, sharing, guide and other protected routes unchanged.", flush=True)
+            print("PUBLISH OK: Koigaura guide photograph and its caption removed; video and guide content preserved.", flush=True)
         except Exception:
             retry = ftp
             try:

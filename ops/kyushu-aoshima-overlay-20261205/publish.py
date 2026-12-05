@@ -35,6 +35,25 @@ END = re.compile(rb'<main><section class="hero ky-full-hero">[\s\S]*?</section>'
 CTA = '<a class="ky-hero-cta" href="#hourly">波・風・潮位の予報を見る <span aria-hidden="true">↓</span></a>'.encode()
 CREDIT = '<span class="ky-hero-credit">青島をイメージした映像・ライブではありません</span><button class="ky-aoshima-toggle" type="button" hidden>映像を一時停止</button>'.encode()
 
+MENU = re.compile(rb'(<details class="menu">[\s\S]*?<nav aria-label="[^"]+">)([\s\S]*?)(</nav></details>)')
+MENU_GUIDE = '<a href="/guide/aoshima/" class="ks-guide-menu-link">青島ガイド</a>'.encode()
+MENU_LIST = '<a href="/guide/">サーフガイド</a>'.encode()
+
+def add_menu_link(raw):
+    matches = list(MENU.finditer(raw))
+    check(len(matches) == 1, "Expected only the Aoshima main navigation")
+    m = matches[0]
+    nav = m.group(2)
+    check(nav.count(MENU_LIST) == 1, "Keep the surf guide index link")
+    if MENU_GUIDE in nav:
+        check(nav.count(MENU_GUIDE) == 1, "Duplicate direct guide link")
+        return raw
+    check(b'href="/guide/aoshima/"' not in nav, "Unexpected direct guide link")
+    changed = nav.replace(MENU_LIST, MENU_LIST + MENU_GUIDE, 1)
+    out = raw[:m.start(2)] + changed + raw[m.end(2):]
+    check(out.replace(MENU_GUIDE, b'', 1) == raw, "Only one navigation link may change")
+    return out
+
 def patch(path, raw):
     check(path==PAGE and (raw.count(base.NOINDEX)==1 or (raw.count(b'content="index,follow"')==1 and raw.count(b'rel="canonical" href="https://kyushu.rss7.net/spots/aoshima/"')==1)) and raw.count(b'id="hourly"')==1 and
           raw.count(b'data-share-button')==1 and b'href="/guide/aoshima/"' in raw and
@@ -43,7 +62,7 @@ def patch(path, raw):
     if HEAD in raw and BODY in raw:
         check(raw.count(HEAD)==raw.count(BODY)==1 and len(END.findall(raw))==1 and raw.count(CTA)==1,
               "Different overlay already exists")
-        return raw
+        return add_menu_link(raw)
     check(raw.count(b'<body>')==1 and raw.count(b'</head>')==1 and
           b'ky-aoshima-overlay' not in raw and len(START.findall(raw))==1 and
           raw.count('青島の波情報'.encode())>=1, "Unexpected hero or body")
@@ -52,7 +71,7 @@ def patch(path, raw):
     out=out.replace(b'<body>',BODY,1).replace(b'</head>',HEAD+b'</head>',1)
     check(END.sub(lambda m:BEFORE+content+b'</section>',out,count=1).replace(BODY,b'<body>',1).replace(HEAD,b'',1)==raw,
           "Unexpected unrelated markup edits")
-    return out
+    return add_menu_link(out)
 
 def clean_stage(ftp, stage, owned):
     check(stage in owned, "Refusing to remove a staging file not owned by this run")
@@ -105,9 +124,10 @@ def forecasts():
               bool(doc["marine"]["hourly"]["time"]) and bool(doc["weather"]["hourly"]["time"]),
               "Invalid forecast: " + path)
 def check_scope():
-    sample=b'<head>'+base.NOINDEX+b'</head><body><details class="menu"></details>'+BEFORE+'<h1>青島の波情報</h1>'.encode()+b'</section><div id="hourly"></div><footer data-share-button><a href="/guide/aoshima/">guide</a></footer><script src="/assets/ks-share-v1.js"></script>'
+    sample=b'<head>'+base.NOINDEX+b'</head><body><details class="menu"><summary>Menu</summary><nav aria-label="Menu">'+MENU_LIST+b'</nav></details>'+BEFORE+'<h1>青島の波情報</h1>'.encode()+b'</section><div id="hourly"></div><footer data-share-button><a href="/guide/aoshima/">guide</a></footer><script src="/assets/ks-share-v1.js"></script>'
     new=patch(PAGE,sample)
-    check(new!=sample and patch(PAGE,new)==new,"Idempotence failed")
+    check(new!=sample and patch(PAGE,new)==new and new.count(MENU_GUIDE)==1,"Idempotence failed")
+    check(patch(PAGE,new.replace(MENU_GUIDE,b"",1))==new,"Already-live menu-only patch failed")
     for n in ('01','02'):
         video=(HERE/f'assets/ky-aoshima-clip-{n}-v1.mp4').read_bytes()
         check(video[4:8]==b'ftyp' and 0<video.find(b'moov')<video.find(b'mdat') and len(video)<4_000_000,'Video must be fast-start, verified MP4')
@@ -132,13 +152,14 @@ def run(mode):
         before.update(snapshot(ASSETS, optional=True))
         new_assets={p:(HERE / p).read_bytes() for p in ASSETS}
         for p in ASSETS:
-            check(before[p] in (None,new_assets[p]), 'Versioned overlay asset conflict: '+p)
+            check(before[p] == new_assets[p], 'Existing video overlay asset must be unchanged: '+p)
+        check(HEAD in before[PAGE] and BODY in before[PAGE], 'Do not publish a new overlay via this menu-only repair')
         check(b'User-agent:' in public['robots.txt'], 'Unexpected robots file')
         for p in sorted(base.ROUTES):
             check(base.find(ftp, p) == before[p], "HTTPS and FTPS disagree: " + p)
         after = {p: patch(p, before[p]) for p in TARGETS} | new_assets
         forecasts()
-        print("PREFLIGHT OK: one Aoshima HTML route, five assets and protected resources.", flush=True)
+        print("PREFLIGHT OK: one Aoshima menu link; existing video assets and protected resources unchanged.", flush=True)
         if mode == "preflight":
             return
         backup = Path("kyushu-aoshima-before")
@@ -164,7 +185,7 @@ def run(mode):
             for p in KEEP:
                 check(final[p] == public[p], "Protected asset changed: " + p)
             forecasts()
-            print("PUBLISH OK: Aoshima overlay verified; forecast, sharing, guide and other protected routes unchanged.", flush=True)
+            print("PUBLISH OK: Aoshima direct guide menu link verified; existing video, data and other pages unchanged.", flush=True)
         except Exception:
             retry = ftp
             try:

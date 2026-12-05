@@ -178,4 +178,3 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["test", "preflight", "publish"])
     run(parser.parse_args().mode)
-

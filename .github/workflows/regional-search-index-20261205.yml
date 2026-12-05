@@ -1,0 +1,80 @@
+name: Regional search visibility (Kyushu or Tohoku)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/regional-search-index-20261205/**'
+      - '.github/workflows/regional-search-index-20261205.yml'
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Exact approved region
+        type: choice
+        required: true
+        options: [kyushu, tohoku]
+      mode:
+        description: Read only preflight or publish after preflight
+        type: choice
+        required: true
+        options: [preflight, publish]
+        default: preflight
+      approved_sha:
+        description: Exact reviewed commit on main
+        type: string
+        required: true
+      preflight_fingerprint:
+        description: Exact fingerprint from successful preflight (publish only)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('regional-search-test-{0}', github.event.pull_request.number) || (inputs.site == 'kyushu' && 'kyushu-lolipop-publication' || 'tohoku-domain-bootstrap') }}
+  cancel-in-progress: false
+
+jobs:
+  guarded_release:
+    if: github.event_name == 'pull_request' || (github.actor == 'oosaka0123-sudo' && github.repository == 'oosaka0123-sudo/chat-homepage')
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise scope, metadata, preflight, full rollback and concurrency guards without credentials
+        working-directory: ops/regional-search-index-20261205
+        run: python3 -E -m unittest -v test_release.py
+      - name: Pin exact reviewed commit on main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Run one approved region only
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SITE: ${{ inputs.site }}
+          MODE: ${{ inputs.mode }}
+          FINGERPRINT: ${{ inputs.preflight_fingerprint }}
+          REGIONAL_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          REGIONAL_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_SITE: ${{ format('{0}.rss7.net', inputs.site) }}
+        run: |
+          set -eu
+          case "$SITE" in kyushu|tohoku) ;; *) exit 1 ;; esac
+          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          python3 -E ops/regional-search-index-20261205/release.py "$SITE" "$MODE" \
+            --approved "$FINGERPRINT" --backup "$RUNNER_TEMP/regional-index-backup"
+      - name: Keep original public files for recovery
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        uses: actions/upload-artifact@v4
+        with:
+          name: regional-index-originals-${{ inputs.site }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/regional-index-backup
+          if-no-files-found: ignore
+          retention-days: 7

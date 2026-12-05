@@ -43,3 +43,5 @@ html:has(.ky-overlay-koigaura-guide dialog[open]){overflow:hidden}
 .ky-overlay-koigaura-guide .ky-koigaura-guide-clip[data-clip="1"]{object-position:53% center}
 
 @media(max-width:600px){.ky-overlay-koigaura-guide .ky-hero-credit{bottom:max(76px,calc(env(safe-area-inset-bottom) + 58px));max-width:calc(100% - 36px)}}
+
+@media(max-width:600px){.ky-overlay-koigaura-guide .ky-koigaura-guide-clip[data-clip="1"]{object-position:72% center}}

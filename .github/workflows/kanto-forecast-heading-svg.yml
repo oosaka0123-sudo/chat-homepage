@@ -1,0 +1,56 @@
+name: Kanto forecast heading SVG only
+on:
+  pull_request:
+    paths:
+      - .github/workflows/kanto-forecast-heading-svg.yml
+      - .github/scripts/kanto_forecast_heading_svg.py
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Validate only or publish only the nine spot heading pairs
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        description: Exact verified chat-homepage main commit
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kanto-heading-ci-{0}', github.event.pull_request.number) || 'kanto-best9-lolipop-production' }}
+  cancel-in-progress: false
+jobs:
+  scoped:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate exact patch and rollback path without credentials
+        run: python3 .github/scripts/kanto_forecast_heading_svg.py --self-test
+      - name: Verify main SHA
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Apply the approved Kanto heading icon scope
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: python3 .github/scripts/kanto_forecast_heading_svg.py
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: public-kanto-spot-html-rollback
+          path: heading-rollback/
+          retention-days: 7
+          if-no-files-found: ignore

@@ -40,6 +40,6 @@ html:has(.ky-overlay-aoshima-guide dialog[open]){overflow:hidden}
 @media(prefers-reduced-motion:reduce){.ky-aoshima-guide-clip{display:none;transition:none}}
 
 .ky-overlay-aoshima-guide .ks-guide-lead{color:#fff;text-shadow:0 1px 8px #061521}
-.ky-overlay-aoshima-guide .ky-aoshima-guide-clip[data-clip="1"]{object-position:41% center}
+.ky-overlay-aoshima-guide .ky-aoshima-guide-clip[data-clip="1"]{object-position:53% center}
 
 @media(max-width:600px){.ky-overlay-aoshima-guide .ky-hero-credit{bottom:max(76px,calc(env(safe-area-inset-bottom) + 58px));max-width:calc(100% - 36px)}}

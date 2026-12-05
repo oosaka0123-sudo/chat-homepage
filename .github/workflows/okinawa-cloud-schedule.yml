@@ -7,6 +7,8 @@ on:
     # Existing 05:10/17:10 dispatcher is retained. Recovery checks after its grace period.
     - cron: '25,45 20,8 * * *'
     - cron: '5 21,9 * * *'
+    # Last-resort check for each slot (12:38 / 23:38 JST); no build when current.
+    - cron: '38 3,14 * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -14,7 +16,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [gpt/okinawa-dispatch-poll-retry-20261202]
+    branches: [gpt/okinawa-dispatch-poll-retry-20261202, fix/okinawa-late-recovery-20261205]
     paths: [.github/workflows/okinawa-cloud-schedule.yml]
 
 permissions:
@@ -43,13 +45,13 @@ jobs:
           jst = timezone(timedelta(hours=9))
           spots = "sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo".split()
           def slot_decision(now, rows):
-              # A delayed runner must not publish outside the recovery window.
+              # Late runners recover the most recent due slot, never an old bundle.
+              # Upstream is fetched anew, and the FTPS child rejects older payloads.
               local = now.astimezone(jst)
-              slots = [local.replace(hour=h, minute=10, second=0, microsecond=0) for h in (5, 17)]
-              valid = [s for s in slots if s <= local <= s + timedelta(hours=3)]
-              if not valid:
-                  return False, "outside current JST recovery window"
-              slot = valid[-1]
+              morning = local.replace(hour=5, minute=10, second=0, microsecond=0)
+              evening = morning.replace(hour=17)
+              slot = (evening if local >= evening else morning if local >= morning
+                      else evening - timedelta(days=1))
               stamps = []
               for spot in spots + ["index"]:
                   try:
@@ -102,8 +104,16 @@ jobs:
               future = deepcopy(rows)
               future["odo"]["generated_at"] = (now + timedelta(hours=1)).isoformat()
               assert slot_decision(now, future)[0] is True
-              assert slot_decision(now.replace(hour=22), rows)[0] is False
-              print("Slot guard self-tests: 7/7 passed")
+              late_evening = now.replace(hour=23)
+              assert slot_decision(late_evening, rows)[0] is False
+              assert slot_decision(late_evening, old)[0] is True
+              after_midnight = now.replace(hour=2) + timedelta(days=1)
+              assert slot_decision(after_midnight, rows)[0] is False
+              assert slot_decision(after_midnight, missing)[0] is True
+              assert slot_decision(now.replace(hour=11), old)[0] is True
+              assert slot_decision(now.replace(hour=5, minute=9), missing)[0] is True
+              assert slot_decision(now.replace(hour=5, minute=10) + timedelta(days=1), rows)[0] is True
+              print("Slot guard self-tests: 13/13 passed")
           self_test()
           now = datetime.now(timezone.utc)
           # Branch push tests exercise the slot logic without re-fetching forecasts.

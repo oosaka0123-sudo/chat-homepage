@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from release import (
     MISSING, PROOF, PROOF_BYTES, ROBOTS, SITEMAP, SITES, Response, fetch_site,
-    make_plan, make_robots, rewrite, run, validate_sitemap,
+    make_plan, make_robots, open_kyushu_public_copy, rewrite, run, validate_sitemap,
 )
 
 
@@ -109,6 +109,14 @@ class ReleaseTests(unittest.TestCase):
             validate_sitemap(site, xml(site))
             with self.assertRaises(ValueError):
                 validate_sitemap(site, xml(site).replace(b"rss7.net", b"example.org", 1))
+
+    def test_only_known_kyushu_preview_copy(self):
+        before = "<p>現在は開発プレビューです。予報は毎時更新予定です。</p><footer>KYUSHU SURFER KS · 開発プレビュー</footer>"
+        after = "<p>予報は毎時更新予定です。</p><footer>KYUSHU SURFER KS</footer>"
+        self.assertEqual(open_kyushu_public_copy(before.encode(), "/"), after.encode())
+        self.assertEqual(open_kyushu_public_copy(after.encode(), "/"), after.encode())
+        with self.assertRaisesRegex(ValueError, "Unreviewed preview copy"):
+            open_kyushu_public_copy("正式公開前の開発プレビュー専用情報".encode(), "/")
 
     def test_preflight_and_success_both_sites(self):
         for site in SITES.values():

@@ -36,6 +36,21 @@ END = re.compile(rb'<section class="hero ks-guide-hero ky-full-hero">[\s\S]*?</s
 CTA = '<a class="ky-hero-cta" href="#access">駐車場・アクセスを見る <span aria-hidden="true">↓</span></a>'.encode()
 CREDIT = '<span class="ky-hero-credit">青島をイメージした映像・ライブではありません</span><button class="ky-aoshima-guide-toggle" type="button" hidden>映像を一時停止</button>'.encode()
 
+PHOTO = re.compile(rb'<figure class="ks-guide-photo">[\s\S]*?</figure>')
+PHOTO_ASSET = b'https://thumb.wikimedia.org/wikipedia/commons/thumb/2/29/Aoshima_beach_resort_-_Miyazaki%2C_Japan_%282008%29.jpg/960px-Aoshima_beach_resort_-_Miyazaki%2C_Japan_%282008%29.jpg'
+PHOTO_SOURCE = b'https://commons.wikimedia.org/wiki/File:Aoshima_beach_resort_-_Miyazaki,_Japan_(2008).jpg'
+PHOTO_CREDIT = b'Sanjo / Wikimedia Commons'
+
+def strip_reference_photo(raw):
+    figures = list(PHOTO.finditer(raw))
+    matches = [m for m in figures if all(x in m.group() for x in (PHOTO_ASSET, PHOTO_SOURCE, PHOTO_CREDIT))]
+    check(len(matches) <= 1, "Duplicate target photo")
+    if not matches:
+        check(PHOTO_ASSET not in raw and PHOTO_SOURCE not in raw, "Unexpected target photo markup")
+        return raw
+    m = matches[0]
+    return raw[:m.start()] + raw[m.end():]
+
 def patch(path, raw):
     check(path==PAGE and (raw.count(base.NOINDEX)==1 or (raw.count(b'content="index,follow"')==1 and raw.count(b'rel="canonical" href="https://kyushu.rss7.net/guide/aoshima/"')==1)) and raw.count(b'id="access"')==1 and
           raw.count(b'data-share-button')==1 and b'href="../../spots/aoshima/"' in raw and
@@ -44,7 +59,7 @@ def patch(path, raw):
     if HEAD in raw and BODY in raw:
         check(raw.count(HEAD)==raw.count(BODY)==1 and len(END.findall(raw))==1 and raw.count(CTA)==1,
               "Different overlay already exists")
-        return raw
+        return strip_reference_photo(raw)
     check(raw.count(b'<body>')==1 and raw.count(b'</head>')==1 and
           b'ky-aoshima-guide-overlay' not in raw and len(START.findall(raw))==1 and
           raw.count('青島サーフィンガイド'.encode())>=1, "Unexpected hero or body")
@@ -53,7 +68,7 @@ def patch(path, raw):
     out=out.replace(b'<body>',BODY,1).replace(b'</head>',HEAD+b'</head>',1)
     check(END.sub(lambda m:crumb+BEFORE+content+b'</section>',out,count=1).replace(BODY,b'<body>',1).replace(HEAD,b'',1)==raw,
           "Unexpected unrelated markup edits")
-    return out
+    return strip_reference_photo(out)
 
 def clean_stage(ftp, stage, owned):
     check(stage in owned, "Refusing to remove a staging file not owned by this run")
@@ -109,6 +124,10 @@ def check_scope():
     sample=b'<head>'+base.NOINDEX+b'</head><body><details class="menu"></details>'+('<nav class="ks-guide-jumps" aria-label="パンくず">guide</nav>').encode()+BEFORE+'<h1>青島サーフィンガイド</h1>'.encode()+b'</section><div id="access"></div><footer data-share-button><a href="../../spots/aoshima/">guide</a></footer><script src="/assets/ks-share-v1.js"></script>'
     new=patch(PAGE,sample)
     check(new!=sample and patch(PAGE,new)==new,"Idempotence failed")
+    target = b'<figure class="ks-guide-photo"><img src="' + PHOTO_ASSET + b'"><figcaption><a href="' + PHOTO_SOURCE + b'">' + PHOTO_CREDIT + b'</a></figcaption></figure>'
+    other = b'<figure class="ks-guide-photo"><img src="other.jpg"><figcaption>Other</figcaption></figure>'
+    check(patch(PAGE, new + other + target) == new + other, "Only target photo and caption must disappear")
+    check(patch(PAGE, sample + target) == new, "Target photo must stay absent after overlay staging")
     for n in ('01','02'):
         video=(HERE/f'assets/ky-aoshima-guide-clip-{n}-v1.mp4').read_bytes()
         check(video[4:8]==b'ftyp' and 0<video.find(b'moov')<video.find(b'mdat') and len(video)<4_000_000,'Video must be fast-start, verified MP4')
@@ -133,13 +152,15 @@ def run(mode):
         before.update(snapshot(ASSETS, optional=True))
         new_assets={p:(HERE / p).read_bytes() for p in ASSETS}
         for p in ASSETS:
-            check(before[p] in (None,new_assets[p]), 'Versioned overlay asset conflict: '+p)
+            check(before[p] == new_assets[p], 'Existing media must stay unchanged: '+p)
+        check(HEAD in before[PAGE] and BODY in before[PAGE], 'Existing guide video overlay required')
         check(b'User-agent:' in public['robots.txt'], 'Unexpected robots file')
         for p in sorted(base.ROUTES):
             check(base.find(ftp, p) == before[p], "HTTPS and FTPS disagree: " + p)
         after = {p: patch(p, before[p]) for p in TARGETS} | new_assets
+        check(after[PAGE] == strip_reference_photo(before[PAGE]), 'Refusing non-photo HTML changes')
         forecasts()
-        print("PREFLIGHT OK: one Aoshima HTML route, five assets and protected resources.", flush=True)
+        print("PREFLIGHT OK: one Aoshima guide photo; existing media remain unchanged.", flush=True)
         if mode == "preflight":
             return
         backup = Path("kyushu-aoshima-guide-before")
@@ -165,7 +186,7 @@ def run(mode):
             for p in KEEP:
                 check(final[p] == public[p], "Protected asset changed: " + p)
             forecasts()
-            print("PUBLISH OK: Aoshima guide overlay verified; forecast, sharing, guide and other protected routes unchanged.", flush=True)
+            print("PUBLISH OK: Aoshima guide photograph and caption removed; existing video and guide content preserved.", flush=True)
         except Exception:
             retry = ftp
             try:

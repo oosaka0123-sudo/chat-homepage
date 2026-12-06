@@ -47,14 +47,20 @@ jobs:
           persist-credentials: false
       - name: Offline tests (scope, order, rollback)
         run: python3 -E ops/tohoku-cms-daily/deploy.py test
-      - name: Check out the Tohoku site source (read-only token)
+      - name: Require the Tohoku read-only deploy key
+        if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
+        env:
+          SOURCE_KEY: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
+        run: |
+          test -n "$SOURCE_KEY" || { echo "::error::Dedicated Tohoku read-only deploy key is not configured"; exit 1; }
+      - name: Check out the Tohoku site source (read-only deploy key)
         if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
         uses: actions/checkout@v4
         with:
           repository: oosaka0123-sudo/tohoku-surfer-ks
           ref: main
           path: tohoku-src
-          token: ${{ secrets.TOHOKU_SOURCE_TOKEN }}
+          ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
           persist-credentials: false
       - name: Build the Tohoku site
         if: github.event_name != 'pull_request' && inputs.mode != 'selftest'

@@ -7,6 +7,12 @@ touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rs
     python3 -E deploy.py test
     python3 -E deploy.py preflight --site DIR [--scope auto|full] [--log FILE]
     python3 -E deploy.py publish   --site DIR [--scope auto|full] [--log FILE]
+    python3 -E deploy.py selftest  [--log FILE]
+
+selftest (manual): proves the real FTPS/HTTPS path without touching any site file. It uploads a new file
+          ts-deploy-selftest-<random>.txt (staged name, read-back, rename), checks it over HTTPS, replaces it
+          with a second version, restores the first (the rollback path) and checks HTTPS again, then deletes it
+          and checks that it is gone.
 
 scope auto (the scheduled run): only index.html, sitemap.xml and articles/** may change, at most 20 files.
           Anything else differing (styles, spot pages, robots.txt ...) stops the run: use a manual full run.
@@ -39,7 +45,7 @@ TYPES = {"html": {"text/html"}, "css": {"text/css"}, "js": {"application/javascr
          "xml": {"application/xml", "text/xml"}, "txt": {"text/plain"}, "json": {"application/json", "application/manifest+json"},
          "webp": {"image/webp"}, "png": {"image/png"}, "svg": {"image/svg+xml"}}
 MAX_FILE = 2_000_000
-MAX_FILES = 2000
+MAX_FILES = 5000  # safety rail; a hash manifest replaces full read-back before ~1,000 files (see docs)
 AUTO_LIMIT = 20
 NEVER = {"robots.txt"}
 
@@ -236,6 +242,33 @@ def deliver(files, server, mode, scope, get=https_get, say=print):
         raise Stop(str(exc) if isinstance(exc, Stop) else type(exc).__name__) from exc
 
 
+def selftest(server, get=https_get, say=print, stamp=""):
+    name = f"ts-deploy-selftest-{uuid.uuid4().hex[:12]}.txt"
+    first = f"Tohoku CMS delivery self-test {stamp} (1)\n".encode()
+    second = f"Tohoku CMS delivery self-test {stamp} (2)\n".encode()
+    require(server.read(name) is None, "self-test name already exists")
+    steps = []
+    try:
+        server.write(name, first)
+        check_public(name, first, get)
+        steps.append("upload+rename+HTTPS")
+        server.write(name, second)
+        check_public(name, second, get)
+        steps.append("replace+HTTPS")
+        server.write(name, first)
+        check_public(name, first, get)
+        steps.append("restore (rollback path)+HTTPS")
+    finally:
+        if server.read(name) is not None:
+            server.delete(name)
+    require(server.read(name) is None, "self-test file still on FTPS after delete")
+    status, _, _ = get(name)
+    require(status != 200, "self-test file still served over HTTPS after delete")
+    steps.append(f"delete (HTTPS now {status})")
+    say("SELFTEST OK: " + ", ".join(steps))
+    return {"mode": "selftest", "result": "ok", "steps": steps}
+
+
 def test():
     built = {"index.html": b"<html>home tohoku.rss7.net</html>", "robots.txt": b"User-agent: *\nAllow: /",
              "sitemap.xml": b"<urlset>https://tohoku.rss7.net/</urlset>", "styles.css": b"body{}",
@@ -336,13 +369,23 @@ def test():
         except Stop:
             pass
     assert url_of("index.html") == ORIGIN + "/" and url_of("articles/x/index.html") == ORIGIN + "/articles/x/"
+    # Self-test leaves the server exactly as it was, and fails closed when HTTPS does not follow.
+    ftp = FakeFTP(built)
+    log = selftest(ftp, http(ftp), quiet)
+    assert log["result"] == "ok" and ftp.files == built and len(log["steps"]) == 4
+    ftp = FakeFTP(built)
+    try:
+        selftest(ftp, lambda rel: (200, "text/plain", b"stale"), quiet)
+        raise AssertionError("HTTPS mismatch must fail the self-test")
+    except Stop:
+        assert ftp.files == built
     print("PASS: Tohoku CMS delivery: up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, "
-          "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped)")
+          "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped), self-test restores the server")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    cli.add_argument("mode", choices=("test", "preflight", "publish"))
+    cli.add_argument("mode", choices=("test", "preflight", "publish", "selftest"))
     cli.add_argument("--site", type=pathlib.Path)
     cli.add_argument("--scope", choices=("auto", "full"), default="auto")
     cli.add_argument("--log", type=pathlib.Path)
@@ -350,16 +393,20 @@ def main():
     if args.mode == "test":
         test()
         return
-    if args.site is None:
+    if args.site is None and args.mode != "selftest":
         cli.error("--site is required")
     entry = {"at": dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(timespec="seconds"),
              "tohoku_commit": os.environ.get("TOHOKU_SHA", "")}
     code = 0
     server = None
     try:
-        files = load_site(args.site)
-        server = Server.connect()
-        entry.update(deliver(files, server, args.mode, args.scope))
+        if args.mode == "selftest":
+            server = Server.connect()
+            entry.update(selftest(server, stamp=entry["at"]))
+        else:
+            files = load_site(args.site)
+            server = Server.connect()
+            entry.update(deliver(files, server, args.mode, args.scope))
     except Exception as exc:
         # Keep raw FTPS exception text (which may echo server details) out of the log.
         entry["error"] = str(exc) if isinstance(exc, Stop) else type(exc).__name__

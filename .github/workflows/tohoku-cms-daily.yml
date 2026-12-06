@@ -17,10 +17,10 @@ on:
     inputs:
       mode:
         type: choice
-        options: [preflight, publish]
+        options: [preflight, publish, selftest]
         default: preflight
         required: true
-        description: Read-only comparison or upload of the changed files
+        description: preflight = read-only comparison; publish = upload changed files; selftest = temporary test file only
       scope:
         type: choice
         options: [auto, full]
@@ -48,7 +48,7 @@ jobs:
       - name: Offline tests (scope, order, rollback)
         run: python3 -E ops/tohoku-cms-daily/deploy.py test
       - name: Check out the Tohoku site source (read-only token)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
         uses: actions/checkout@v4
         with:
           repository: oosaka0123-sudo/tohoku-surfer-ks
@@ -57,7 +57,7 @@ jobs:
           token: ${{ secrets.TOHOKU_SOURCE_TOKEN }}
           persist-credentials: false
       - name: Build the Tohoku site
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
         id: build
         run: |
           set -euo pipefail
@@ -76,11 +76,15 @@ jobs:
           TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
         run: |
           set -euo pipefail
-          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          case "$MODE" in preflight|publish|selftest) ;; *) exit 1 ;; esac
           case "$SCOPE" in auto|full) ;; *) exit 1 ;; esac
           status=0
-          python3 -E ops/tohoku-cms-daily/deploy.py "$MODE" --site "$RUNNER_TEMP/site" --scope "$SCOPE" \
-            --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
+          if [ "$MODE" = selftest ]; then
+            python3 -E ops/tohoku-cms-daily/deploy.py selftest --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
+          else
+            python3 -E ops/tohoku-cms-daily/deploy.py "$MODE" --site "$RUNNER_TEMP/site" --scope "$SCOPE" \
+              --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
+          fi
           { echo '```json'; cat "$RUNNER_TEMP/tohoku-cms-delivery.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Keep the delivery log

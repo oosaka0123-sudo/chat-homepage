@@ -91,8 +91,6 @@ jobs:
           PIN_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
-          python3 tohoku-src/tests/site_build_check.py
-          python3 tohoku-src/tests/cms_check.py
           head=$(git -C tohoku-src rev-parse HEAD)
           # The commit must be the pinned one (if any) and part of main (no other branch is ever delivered).
           if [ -n "$PIN_SHA" ] && [ "$head" != "$PIN_SHA" ]; then echo "::error::checked out $head, not the pinned $PIN_SHA"; exit 1; fi

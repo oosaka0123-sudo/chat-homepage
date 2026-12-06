@@ -69,6 +69,12 @@ jobs:
                       if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
                           raise SystemExit(f"Unapproved Okinawa hero media: {name}")
                   public_files |= set(media)
+              # Backward-compatible opt-in: the index and the approved article travel together.
+              blog = {"blog/index.html", "blog/2026-12-06/index.html"}
+              if files & blog:
+                  if not blog <= files:
+                      raise SystemExit("Incomplete Okinawa blog bundle.")
+                  public_files |= blog
               if files != public_files or len(members) != len(public_files):
                   raise SystemExit("Okinawa archive contains an unexpected file list.")
               if sum(item.file_size for item in members) > 25_000_000:
@@ -85,6 +91,10 @@ jobs:
               for page in ["index.html"] + [f"spots/{spot}/index.html" for spot in spots]:
                   if b"https://okinawa.rss7.net/" not in bundle.read(page):
                       raise SystemExit(f"Okinawa URL missing from {page}.")
+              for page in sorted(public_files & blog):
+                  path = "/" + page.removesuffix("index.html")
+                  if ('rel="canonical" href="https://okinawa.rss7.net' + path + '"').encode() not in bundle.read(page):
+                      raise SystemExit(f"Okinawa canonical URL missing from {page}.")
               root = Path("okinawa-public")
               for name in sorted(public_files):
                   destination = root / name
@@ -195,6 +205,9 @@ jobs:
           done
           if [ -d okinawa-public/media ]; then
             files+=("media/okinawa-hero-muted.mp4" "media/okinawa-hero-poster.jpg")
+          fi
+          if [ -f okinawa-public/blog/index.html ]; then
+            files+=("blog/index.html" "blog/2026-12-06/index.html")
           fi
           for file in "${files[@]}"; do verify_file "$file"; done
           echo "All ${#files[@]} Okinawa public files verified byte-for-byte."

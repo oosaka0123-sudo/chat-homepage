@@ -11,6 +11,13 @@
 # digest) and deploy.py refuses to upload if the build differs from that digest. A manual publish must name the
 # source_sha a preflight reported; its digest cannot be pinned in advance because the forecast data is fetched anew
 # in each run, so the run pins the digest of its own build (same as the scheduled run) and keeps the manifest.
+# Hourly in practice: GitHub drops most cron starts in this repository, so tohoku-forecast-ticker.yml dispatches this
+# workflow at :12 every hour (mode=hourly: current Tohoku main, publish, digest pinned to the run's own build). Every
+# delivery stays a short run in the shared Tohoku lock (concurrency below), so it never overlaps the CMS, full or
+# .htaccess deliveries. A manual publish is a single pinned run. To stop: set TOHOKU_FORECAST_AUTODEPLOY to anything
+# but 'true' (the ticker and hourly runs then do nothing), or close the gate in the Tohoku repo
+# (site/forecast-gate.json forecast_public false: the next hourly run uploads the spot pages without forecasts).
+# A manual full delivery (tohoku-cms-daily scope full) builds spot pages without forecasts; the next hourly run restores them.
 # Other regional sites, the chat.rss7.net deploy and every other workflow are untouched.
 name: Tohoku forecast refresh
 run-name: Tohoku forecast ${{ inputs.mode || (github.event_name == 'pull_request' && 'test' || 'scheduled') }}
@@ -24,10 +31,10 @@ on:
     inputs:
       mode:
         type: choice
-        options: [preflight, publish]
+        options: [preflight, publish, hourly]
         default: preflight
         required: true
-        description: preflight = fetch, build and compare only; publish = upload changed forecast files
+        description: preflight = fetch, build and compare only; publish = upload changed forecast files; hourly = the ticker's run (current main, publish)
       source_sha:
         type: string
         required: false
@@ -44,7 +51,9 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main' && (
         (github.event_name == 'schedule' && vars.TOHOKU_FORECAST_AUTODEPLOY == 'true') ||
-        (github.event_name == 'workflow_dispatch' && github.actor == 'oosaka0123-sudo')))
+        (github.event_name == 'workflow_dispatch' && inputs.mode != 'hourly' && github.actor == 'oosaka0123-sudo') ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'hourly' && vars.TOHOKU_FORECAST_AUTODEPLOY == 'true' &&
+          (github.actor == 'github-actions[bot]' || github.actor == 'oosaka0123-sudo'))))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -62,6 +71,7 @@ jobs:
           set -euo pipefail
           if [ -n "$PIN_SHA" ] && ! [[ "$PIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::source_sha must be a full 40-character commit id"; exit 1; fi
           if [ "$MODE" = publish ] && [ -z "$PIN_SHA" ]; then echo "::error::publish needs the source_sha from a preflight run"; exit 1; fi
+          if [ "$MODE" = hourly ] && [ -n "$PIN_SHA" ]; then echo "::error::hourly always follows Tohoku main; leave source_sha empty"; exit 1; fi
       - name: Require the Tohoku read-only deploy key
         if: github.event_name != 'pull_request'
         env:
@@ -102,7 +112,7 @@ jobs:
       - name: Deliver changed forecast files to tohoku.rss7.net
         if: github.event_name != 'pull_request'
         env:
-          MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+          MODE: ${{ (github.event_name == 'schedule' || inputs.mode == 'hourly') && 'publish' || inputs.mode }}
           TOHOKU_SHA: ${{ steps.build.outputs.sha }}
           BUILD_DIGEST: ${{ steps.build.outputs.digest }}
           CONFIRM_TOHOKU: tohoku.rss7.net

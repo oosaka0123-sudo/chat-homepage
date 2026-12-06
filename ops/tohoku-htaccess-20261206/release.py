@@ -35,7 +35,9 @@ PAGES = ("/", "/spots/", "/spots/taneichi/", "/404.html", "/sitemap.xml")
 
 
 class Stop(Exception):
-    pass
+    def __init__(self, why, log=None):
+        super().__init__(why)
+        self.log = log
 
 
 def require(ok, why):
@@ -119,15 +121,21 @@ class Server:
         except Exception:
             self.ftp.close()
 
+    def names(self):
+        """Names in /tohoku, dotfiles included (LIST -a, as the Tohoku bootstrap used). Any listing error stops."""
+        lines = []
+        self.ftp.retrlines("LIST -a", lines.append)
+        found = {line.split()[-1] for line in lines if line.strip() and not line.startswith("total ")}
+        require(bool(found - {".", ".."}), "empty or unreadable FTPS listing of /tohoku")
+        return found
+
     def read(self, name):
+        """None only when the listing shows the file is absent; a 550 for a listed file (permission etc.) stops."""
         require(name.startswith(NAME) and "/" not in name, "blocked FTPS name")
+        if name not in self.names():
+            return None
         buffer = io.BytesIO()
-        try:
-            self.ftp.retrbinary("RETR " + name, buffer.write)
-        except ftplib.error_perm as exc:
-            if str(exc).startswith("550"):
-                return None
-            raise
+        self.ftp.retrbinary("RETR " + name, buffer.write)
         return buffer.getvalue()
 
     def write(self, name, data):
@@ -181,16 +189,21 @@ def run(mode, candidate, server, get=fetch, say=print):
         return log
     except Exception as exc:
         try:
-            if server.read(NAME) is not None:
+            now = server.read(NAME)
+            if now is None:
+                log["rollback"] = "nothing to remove (no .htaccess on the server)"
+            elif sha(now) == sha(candidate):
                 server.delete(NAME)
-            restored = server.read(NAME) is None
-            log["rollback"] = "removed the new file" if restored else "INCOMPLETE"
+                log["rollback"] = "removed the file this run placed" if server.read(NAME) is None else "INCOMPLETE: file still present"
+            else:
+                log["rollback"] = ("STOPPED without deleting: the server .htaccess is not the one this run placed (sha256 "
+                                   + sha(now) + "); check by hand")
             log["after_rollback"] = observe(get)
         except Exception as rollback_error:
-            log["rollback"] = "INCOMPLETE: " + type(rollback_error).__name__
-        log["result"] = "failed: " + str(exc)
+            log["rollback"] = "INCOMPLETE: " + type(rollback_error).__name__ + " during rollback; check by hand"
+        log["result"] = "failed: " + (str(exc) if isinstance(exc, Stop) else type(exc).__name__)
         say("ROLLBACK: " + log["rollback"])
-        raise Stop(str(exc) if isinstance(exc, Stop) else type(exc).__name__) from exc
+        raise Stop(log["result"], log) from exc
 
 
 def test():
@@ -259,6 +272,49 @@ def test():
         raise AssertionError("failed verification must raise")
     except Stop:
         assert s.files == {} and s.ops == ["write .htaccess", "delete .htaccess"], s.ops
+    # Rollback never deletes a file it did not place (e.g. replaced concurrently): stops and says so.
+    class Swapping(FakeServer):
+        def write(self, name, data):
+            super().write(name, data)
+            self.files[name] = b"# someone else\n"
+    s = Swapping({})
+    try:
+        run("publish", good, s, web(s), say=quiet)
+        raise AssertionError("foreign file must stop")
+    except Stop as stop:
+        assert s.files == {NAME: b"# someone else\n"} and "without deleting" in stop.log["rollback"], stop.log
+        assert stop.log["result"].startswith("failed") and "after_rollback" in stop.log
+    # The failure log carries the rollback details for main()'s artifact.
+    s = FakeServer({})
+    try:
+        run("publish", good, s, web(s, works=False), say=quiet)
+    except Stop as stop:
+        assert stop.log["rollback"] == "removed the file this run placed" and "before" in stop.log and "after" in stop.log and "after_rollback" in stop.log
+    # FTPS reads: absent only when the listing says so; a 550 for a listed file is an error, not "absent".
+    class FakeFTP:
+        def __init__(self, listing, retr_error=None):
+            self.listing, self.retr_error = listing, retr_error
+        def retrlines(self, cmd, callback):
+            for line in self.listing:
+                callback(line)
+        def retrbinary(self, cmd, callback):
+            if self.retr_error:
+                raise self.retr_error
+            callback(b"data")
+    listing = ["total 2", "drwx---r-x 2 u g 4096 Dec 6 . ", "-rw-r--r-- 1 u g 10 Dec 6 index.html"]
+    listing = [l.strip() for l in listing]
+    assert Server(FakeFTP(listing)).read(NAME) is None
+    assert Server(FakeFTP(listing + ["-rw-r--r-- 1 u g 4 Dec 6 .htaccess"])).read(NAME) == b"data"
+    try:
+        Server(FakeFTP(listing + ["-rw------- 1 u g 4 Dec 6 .htaccess"], ftplib.error_perm("550 Permission denied"))).read(NAME)
+        raise AssertionError("550 on a listed file must not mean absent")
+    except ftplib.error_perm:
+        pass
+    try:
+        Server(FakeFTP(["total 0"])).read(NAME)
+        raise AssertionError("empty listing must stop")
+    except Stop:
+        pass
     # Candidate check.
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -271,7 +327,8 @@ def test():
         except Stop:
             pass
     print("PASS: Tohoku .htaccess release: preflight read-only, publish verified (301/404/200), idempotent, "
-          "unknown existing file never overwritten, needs 404.html first, rollback on failed verification, pinned rules")
+          "unknown existing file never overwritten, needs 404.html first, rollback on failed verification (own file only, "
+          "details kept in the log), absence only from the FTPS listing (550 is not 'absent'), pinned rules")
 
 
 def main():
@@ -292,6 +349,8 @@ def main():
         log = run(args.mode, candidate, server)
         print("RESULT: " + log["result"])
     except Exception as exc:
+        if isinstance(exc, Stop) and exc.log:
+            log = exc.log  # keep run()'s before/after/rollback details in the artifact
         log.setdefault("result", "failed: " + (str(exc) if isinstance(exc, Stop) else type(exc).__name__))
         print("STOP: " + log["result"], file=sys.stderr)
         status = 1

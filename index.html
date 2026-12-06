@@ -54,7 +54,7 @@ MIT License, Copyright (c) Codecite ( Codecite) */
   border: 5px solid transparent;
   border-radius: 50%;
   border-top-color: var(--home-cyan);
-  animation: ch-hero-ring-spin 5s cubic-bezier(0.17, 0.49, 0.96, 0.79) infinite;
+  animation: ch-hero-ring-spin 5s cubic-bezier(0.17, 0.49, 0.96, 0.79) 1;
 }
 .home-v2 .ch-hero-ring > .ch-hero-ring {
   border-top-color: var(--home-blue);
@@ -145,9 +145,10 @@ MIT License, Copyright (c) Codecite ( Codecite) */
       </div>
       <div class="hero-facts" aria-label="サービス概要">
         <div><small>START</small><strong>150,000円〜</strong></div>
-        <div><small>SELF UPDATE</small><strong>更新料 0円</strong></div>
+        <div><small>当社への更新料</small><strong>0円</strong></div>
         <div><small>SUPPORT</small><strong>必要な時だけ</strong></div>
       </div>
+      <p class="hero-cost-note" style="margin-top:1rem;color:inherit;font-size:.875rem;line-height:1.6">ChatGPT・ドメイン・サーバー等の外部利用料は別途かかる場合があります。</p>
     </div>
   </section>
 
@@ -182,9 +183,11 @@ MIT License, Copyright (c) Codecite ( Codecite) */
   <section class="live-demo-section" aria-labelledby="live-demo-heading">
     <div class="container live-demo-grid">
       <div class="live-demo-copy">
-        <p class="eyebrow">REAL OPERATION IMAGE</p>
+        <p class="eyebrow">ILLUSTRATIVE EXAMPLE</p>
         <h2 id="live-demo-heading">こんな変更を、<br>自分でできます。</h2>
         <p>文章変更、写真差し替え、営業時間、料金、ページ追加。毎回制作会社へ連絡しなくても進められます。</p>
+        <p><small>右のチャットは更新手順のイメージです。実際には変更内容と公開結果を確認します。</small></p>
+        <p><a class="more-link" href="/guide/">更新方法のガイドを見る</a></p>
       </div>
       <div class="chat-console" aria-label="ChatGPTでの更新イメージ">
         <div class="console-top"><span></span><span></span><span></span><b>CHAT HOMEPAGE</b></div>
@@ -223,7 +226,7 @@ MIT License, Copyright (c) Codecite ( Codecite) */
           <p class="eyebrow">SELECTED DEMOS</p>
           <h2 id="portfolio-heading">見た目まで、妥協しない。</h2>
         </div>
-        <p>更新しやすいだけではなく、最初の制作クオリティも重視します。</p>
+        <p>更新しやすいだけではなく、最初の制作クオリティも重視します。以下は架空の事業を想定した制作デモです。</p>
       </div>
       <div class="portfolio-grid">
         <a class="portfolio-card portfolio-card-large" href="/demos/salon/">
@@ -234,12 +237,12 @@ MIT License, Copyright (c) Codecite ( Codecite) */
         <a class="portfolio-card" href="/demos/cafe/">
           <img src="https://images.unsplash.com/photo-1445116572660-236099ec97a0?auto=format&fit=crop&w=1200&q=84" alt="カフェの制作デモ" loading="lazy">
           <span class="portfolio-shade"></span>
-          <div class="portfolio-meta"><small>CAFE / DEMO</small><h3>街角カフェ</h3><p>温度感まで伝える店舗サイト。</p></div>
+          <div class="portfolio-meta"><small>CAFE / DEMO</small><h3>KADO COFFEE</h3><p>温度感まで伝える店舗サイト。</p></div>
         </a>
         <a class="portfolio-card" href="/demos/reform/">
           <img src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=84" alt="住宅リフォーム会社の制作デモ" loading="lazy">
           <span class="portfolio-shade"></span>
-          <div class="portfolio-meta"><small>ARCHITECTURE / DEMO</small><h3>リフォーム会社</h3><p>信頼と技術を伝える企業サイト。</p></div>
+          <div class="portfolio-meta"><small>ARCHITECTURE / DEMO</small><h3>KISO RENOVATION</h3><p>信頼と技術を伝える企業サイト。</p></div>
         </a>
       </div>
       <p class="portfolio-more"><a class="more-link" href="/demos/">すべての制作デモを見る</a></p>

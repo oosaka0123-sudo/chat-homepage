@@ -1,0 +1,63 @@
+# Tohoku-only: makes the hourly wave-forecast refresh of tohoku.rss7.net actually hourly.
+# GitHub drops most cron starts in this repository (Kyushu's 3-per-hour cron fired every 6-9 h on 2026-12-06), so this
+# job, once started, dispatches tohoku-forecast-refresh.yml (mode=hourly) at :12 every hour for about 5 h 40 min.
+# It holds no secrets and uploads nothing: each delivery is a short refresh run in the shared Tohoku lock
+# (tohoku-domain-bootstrap), serialized with the CMS, full and .htaccess deliveries. Cron starts while a ticker runs
+# wait as the single pending run of this group, so tickers chain without overlapping. Public repository: no billing.
+# Stop: set the repository variable TOHOKU_FORECAST_AUTODEPLOY to anything but 'true' (checked by the refresh run for
+# every hourly dispatch, so it takes effect at the next hour), or cancel this run.
+# Other regional sites and every other workflow are untouched.
+name: Tohoku forecast ticker
+on:
+  schedule:
+    - cron: '7,27,47 * * * *'   # starters only; a running ticker keeps the hourly beat
+  workflow_dispatch:
+permissions:
+  actions: write   # dispatch tohoku-forecast-refresh.yml and read its runs
+  contents: read
+concurrency:
+  group: tohoku-forecast-ticker
+  cancel-in-progress: false
+jobs:
+  tick:
+    if: >-
+      github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main' &&
+      vars.TOHOKU_FORECAST_AUTODEPLOY == 'true' &&
+      (github.event_name == 'schedule' || github.actor == 'oosaka0123-sudo')
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Dispatch the hourly refresh at :12 (about 5 h 40 min)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: tohoku-forecast-refresh.yml
+        run: |
+          set -uo pipefail
+          deadline=$(( $(date +%s) + 340 * 60 ))
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/runs?per_page=10"
+          # A refresh queued/running, or started in the last 40 minutes, makes a dispatch unnecessary.
+          recent() {
+            gh api "$runs" --jq "[.workflow_runs[] | select(.event != \"pull_request\") |
+              select(.status != \"completed\" or ((.created_at | fromdateiso8601) > (now - 2400)))] | length"
+          }
+          dispatch() {
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/dispatches" -f ref=main -f "inputs[mode]=hourly"
+          }
+          failures=0
+          tick() {
+            if [ "$(recent 2>/dev/null || echo error)" = 0 ]; then
+              if dispatch; then echo "dispatched $(date -u +%H:%MZ)"; failures=0
+              else failures=$(( failures + 1 )); echo "::warning::dispatch failed ($failures)"; fi
+            else
+              echo "refresh recent or busy at $(date -u +%H:%MZ); not dispatched"
+            fi
+            if [ "$failures" -ge 3 ]; then echo "::error::3 dispatches in a row failed"; exit 1; fi
+          }
+          tick
+          while :; do
+            now=$(date +%s)
+            next=$(( (now / 3600) * 3600 + 12 * 60 )); [ "$next" -le "$now" ] && next=$(( next + 3600 ))
+            if [ "$next" -gt "$deadline" ]; then echo "Ticker budget used; the next start continues."; break; fi
+            sleep $(( next - now ))
+            tick
+          done

@@ -11,13 +11,13 @@
 # digest) and deploy.py refuses to upload if the build differs from that digest. A manual publish must name the
 # source_sha a preflight reported; its digest cannot be pinned in advance because the forecast data is fetched anew
 # in each run, so the run pins the digest of its own build (same as the scheduled run) and keeps the manifest.
-# Hourly in practice: GitHub drops most cron starts in this repository (Kyushu's 3-per-hour cron fired every 6-9 h on
-# 2026-12-06), so a scheduled run (or a dispatch with keep_refreshing) keeps refreshing at :12 every hour inside one
-# job for up to about 5 h 40 min, following new commits on Tohoku main (tests must pass first). Cron starts at :12, :32
-# and :52 only queue the next loop (concurrency group below), so the loops chain without overlapping. Public repository:
-# no Actions billing.
-# Own concurrency group: this run uploads only spots/*/index.html and data/forecast/*.json (deploy.py scope forecast)
-# and the CMS / .htaccess runs never upload those files (scope auto skips them), so the two never write the same file.
+# Hourly in practice: GitHub drops most cron starts in this repository, so tohoku-forecast-ticker.yml dispatches this
+# workflow at :12 every hour (mode=hourly: current Tohoku main, publish, digest pinned to the run's own build). Every
+# delivery stays a short run in the shared Tohoku lock (concurrency below), so it never overlaps the CMS, full or
+# .htaccess deliveries. A manual publish is a single pinned run. To stop: set TOHOKU_FORECAST_AUTODEPLOY to anything
+# but 'true' (the ticker and hourly runs then do nothing), or close the gate in the Tohoku repo
+# (site/forecast-gate.json forecast_public false: the next hourly run uploads the spot pages without forecasts).
+# A manual full delivery (tohoku-cms-daily scope full) builds spot pages without forecasts; the next hourly run restores them.
 # Other regional sites, the chat.rss7.net deploy and every other workflow are untouched.
 name: Tohoku forecast refresh
 run-name: Tohoku forecast ${{ inputs.mode || (github.event_name == 'pull_request' && 'test' || 'scheduled') }}
@@ -26,29 +26,24 @@ on:
     branches: [main]
     paths: ['ops/tohoku-cms-daily/**', '.github/workflows/tohoku-forecast-refresh.yml']
   schedule:
-    - cron: '12,32,52 * * * *'   # starters; a running loop refreshes at :12 every hour
+    - cron: '12 * * * *'   # every hour at :12 (the CMS runs use :05/:20/:35/:50 from 08:05 to 10:20 JST)
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [preflight, publish]
+        options: [preflight, publish, hourly]
         default: preflight
         required: true
-        description: preflight = fetch, build and compare only; publish = upload changed forecast files
+        description: preflight = fetch, build and compare only; publish = upload changed forecast files; hourly = the ticker's run (current main, publish)
       source_sha:
         type: string
         required: false
         description: Tohoku commit (40 hex). preflight - empty = current main; publish - required, the one preflight reported
-      keep_refreshing:
-        type: boolean
-        required: false
-        default: false
-        description: publish only - after this publish keep refreshing at :12 every hour for about 5 h 40 min (follows Tohoku main)
 permissions:
   contents: read
 concurrency:
-  # One forecast run (loop) at a time; a newer start waits as the single pending run. Not shared with the CMS run (see top).
-  group: ${{ github.event_name == 'pull_request' && format('tohoku-forecast-test-{0}', github.event.pull_request.number) || 'tohoku-forecast-publication' }}
+  # Shared with the CMS delivery so only one Tohoku FTPS run happens at a time.
+  group: ${{ github.event_name == 'pull_request' && format('tohoku-forecast-test-{0}', github.event.pull_request.number) || 'tohoku-domain-bootstrap' }}
   cancel-in-progress: false
 jobs:
   refresh:
@@ -56,9 +51,11 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main' && (
         (github.event_name == 'schedule' && vars.TOHOKU_FORECAST_AUTODEPLOY == 'true') ||
-        (github.event_name == 'workflow_dispatch' && github.actor == 'oosaka0123-sudo')))
+        (github.event_name == 'workflow_dispatch' && inputs.mode != 'hourly' && github.actor == 'oosaka0123-sudo') ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'hourly' && vars.TOHOKU_FORECAST_AUTODEPLOY == 'true' &&
+          (github.actor == 'github-actions[bot]' || github.actor == 'oosaka0123-sudo'))))
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,6 +71,7 @@ jobs:
           set -euo pipefail
           if [ -n "$PIN_SHA" ] && ! [[ "$PIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::source_sha must be a full 40-character commit id"; exit 1; fi
           if [ "$MODE" = publish ] && [ -z "$PIN_SHA" ]; then echo "::error::publish needs the source_sha from a preflight run"; exit 1; fi
+          if [ "$MODE" = hourly ] && [ -n "$PIN_SHA" ]; then echo "::error::hourly always follows Tohoku main; leave source_sha empty"; exit 1; fi
       - name: Require the Tohoku read-only deploy key
         if: github.event_name != 'pull_request'
         env:
@@ -89,8 +87,7 @@ jobs:
           fetch-depth: 0
           path: tohoku-src
           ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
-          # Kept for the hourly loop's 'git fetch origin main' (read-only key; removed by the checkout post step).
-          persist-credentials: true
+          persist-credentials: false
       - name: Fetch forecasts and build the Tohoku site
         if: github.event_name != 'pull_request'
         id: build
@@ -115,7 +112,7 @@ jobs:
       - name: Deliver changed forecast files to tohoku.rss7.net
         if: github.event_name != 'pull_request'
         env:
-          MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+          MODE: ${{ (github.event_name == 'schedule' || inputs.mode == 'hourly') && 'publish' || inputs.mode }}
           TOHOKU_SHA: ${{ steps.build.outputs.sha }}
           BUILD_DIGEST: ${{ steps.build.outputs.digest }}
           CONFIRM_TOHOKU: tohoku.rss7.net
@@ -130,55 +127,6 @@ jobs:
             --log "$RUNNER_TEMP/tohoku-forecast-delivery.json" || status=$?
           { echo '```json'; cat "$RUNNER_TEMP/tohoku-forecast-delivery.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-      - name: Keep refreshing every hour (scheduled run, or publish with keep_refreshing)
-        if: >-
-          github.event_name == 'schedule' ||
-          (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && inputs.keep_refreshing)
-        env:
-          PIN_SHA: ${{ inputs.source_sha }}
-          CONFIRM_TOHOKU: tohoku.rss7.net
-          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
-          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
-        run: |
-          set -uo pipefail
-          deadline=$(( $(date +%s) + 340 * 60 ))   # job limit is 360 min
-          logs="$RUNNER_TEMP/loop"; mkdir -p "$logs"
-          failures=0; n=1
-          while :; do
-            now=$(date +%s)
-            # next :12 of an hour (UTC minutes = JST minutes)
-            next=$(( (now / 3600) * 3600 + 12 * 60 )); [ "$next" -le "$now" ] && next=$(( next + 3600 ))
-            if [ $(( next + 15 * 60 )) -gt "$deadline" ]; then echo "Loop budget used; the next start continues."; break; fi
-            sleep $(( next - now ))
-            n=$(( n + 1 ))
-            # Follow Tohoku main unless a manual run pinned a commit; a new commit must pass the tests first.
-            if [ -z "$PIN_SHA" ] && git -C tohoku-src fetch -q origin main; then
-              new=$(git -C tohoku-src rev-parse FETCH_HEAD); old=$(git -C tohoku-src rev-parse HEAD)
-              if [ "$new" != "$old" ]; then
-                git -C tohoku-src checkout -q --detach "$new"
-                if python3 tohoku-src/tests/site_build_check.py >/dev/null && python3 tohoku-src/tests/forecast_pages_check.py 2>/dev/null \
-                   && python3 tohoku-src/tests/forecast_refresh_check.py 2>/dev/null; then
-                  echo "Run $n: now on Tohoku main $new"
-                else
-                  echo "::warning::Tohoku main $new failed the tests; staying on $old"; git -C tohoku-src checkout -q --detach "$old"
-                fi
-              fi
-            fi
-            head=$(git -C tohoku-src rev-parse HEAD)
-            site="$RUNNER_TEMP/site-$n"; rm -rf "$site"
-            status=0
-            python3 tohoku-src/scripts/refresh_public_forecast.py --output "$site" --report "$logs/report-$n.json" || status=$?
-            if [ "$status" = 0 ]; then
-              digest=$(python3 -E ops/tohoku-cms-daily/deploy.py digest --site "$site" --manifest "$logs/manifest-$n.sha256")
-              python3 -E ops/tohoku-cms-daily/deploy.py publish --site "$site" --scope forecast \
-                --source-sha "$head" --expect-digest "$digest" --log "$logs/delivery-$n.json" || status=$?
-            fi
-            rm -rf "$site"
-            { echo "### Refresh $n ($(date -u +%H:%MZ), Tohoku $head): exit $status"; echo '```json';
-              cat "$logs/report-$n.json" 2>/dev/null; cat "$logs/delivery-$n.json" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            if [ "$status" = 0 ]; then failures=0; else failures=$(( failures + 1 )); echo "::warning::refresh $n failed ($status)"; fi
-            if [ "$failures" -ge 3 ]; then echo "::error::3 refreshes in a row failed; stopping"; exit 1; fi
-          done
       - name: Keep the logs
         if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -188,6 +136,5 @@ jobs:
             ${{ runner.temp }}/tohoku-forecast-report.json
             ${{ runner.temp }}/tohoku-forecast-delivery.json
             ${{ runner.temp }}/tohoku-site-manifest.sha256
-            ${{ runner.temp }}/loop/
           if-no-files-found: ignore
           retention-days: 30

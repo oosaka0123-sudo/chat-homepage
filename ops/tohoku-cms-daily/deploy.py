@@ -1,0 +1,377 @@
+"""Tohoku-only delivery of the daily CMS article (tohoku.rss7.net, Lolipop /tohoku).
+
+The site is built from oosaka0123-sudo/tohoku-surfer-ks main (scripts/build_site.py) into a folder; this
+script compares it with the files on FTPS and uploads only what changed. Other regional sites are never
+touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rss7.net.
+
+    python3 -E deploy.py test
+    python3 -E deploy.py preflight --site DIR [--scope auto|full] [--log FILE]
+    python3 -E deploy.py publish   --site DIR [--scope auto|full] [--log FILE]
+
+scope auto (the scheduled run): only index.html, sitemap.xml and articles/** may change, at most 20 files.
+          Anything else differing (styles, spot pages, robots.txt ...) stops the run: use a manual full run.
+scope full (manual run by the owner): any built file may change, robots.txt still never changes here.
+Dotfiles in the build (.htaccess and other server rules) are skipped: they are delivered by hand only.
+Nothing is ever deleted on the server except a file this run created and then rolled back.
+Every upload is staged under a temporary name, read back, renamed, then checked over HTTPS byte for byte.
+On any failure the previous bytes are restored (new files removed) and the run fails.
+"""
+import argparse
+import datetime as dt
+import ftplib
+import hashlib
+import io
+import json
+import os
+import pathlib
+import re
+import ssl
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+ORIGIN = "https://tohoku.rss7.net"
+HOST = "ftp.lolipop.jp"
+ROOT = "/tohoku"
+PATH_RE = re.compile(r"(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*")
+TYPES = {"html": {"text/html"}, "css": {"text/css"}, "js": {"application/javascript", "text/javascript"},
+         "xml": {"application/xml", "text/xml"}, "txt": {"text/plain"}, "json": {"application/json", "application/manifest+json"},
+         "webp": {"image/webp"}, "png": {"image/png"}, "svg": {"image/svg+xml"}}
+MAX_FILE = 2_000_000
+MAX_FILES = 2000
+AUTO_LIMIT = 20
+NEVER = {"robots.txt"}
+
+
+class Stop(Exception):
+    pass
+
+
+def require(ok, why):
+    if not ok:
+        raise Stop(why)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def load_site(folder):
+    folder = pathlib.Path(folder)
+    files = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            raise Stop("symlink in build output: " + path.name)
+        if not path.is_file():
+            continue
+        rel = path.relative_to(folder).as_posix()
+        if any(part.startswith(".") for part in rel.split("/")):
+            continue  # server rules such as .htaccess are never delivered by this workflow
+        require(PATH_RE.fullmatch(rel) and ".." not in rel, "unexpected path in build output: " + rel)
+        require(rel.rsplit(".", 1)[-1] in TYPES, "unexpected file type in build output: " + rel)
+        data = path.read_bytes()
+        require(0 < len(data) <= MAX_FILE, "empty or oversized file: " + rel)
+        files[rel] = data
+    require(0 < len(files) <= MAX_FILES, "build output is empty or too large")
+    for must in ("index.html", "robots.txt", "sitemap.xml"):
+        require(must in files, "build output lacks " + must)
+    require(b"tohoku.rss7.net" in files["sitemap.xml"], "sitemap is not the Tohoku sitemap")
+    return files
+
+
+def in_auto_scope(rel):
+    return rel in ("index.html", "sitemap.xml") or rel.startswith("articles/")
+
+
+def plan(files, remote, scope):
+    """remote: {rel: bytes or None}. Returns the list of paths to upload, or raises Stop."""
+    changed = [rel for rel in files if remote.get(rel) != files[rel]]
+    for rel in changed:
+        require(rel not in NEVER, rel + " differs from production; it is never changed by this workflow")
+    if scope == "auto":
+        outside = [rel for rel in changed if not in_auto_scope(rel)]
+        require(not outside, "changes outside the daily scope need a manual full run: " + ", ".join(outside[:10]))
+        require(len(changed) <= AUTO_LIMIT, f"{len(changed)} files changed; the daily limit is {AUTO_LIMIT}")
+    # New article files first, the pages that link to them last.
+    order = lambda rel: (rel in ("index.html", "sitemap.xml", "articles/index.html"), rel)
+    return sorted(changed, key=order)
+
+
+def url_of(rel):
+    if rel == "index.html":
+        return ORIGIN + "/"
+    if rel.endswith("/index.html"):
+        return ORIGIN + "/" + rel[: -len("index.html")]
+    return ORIGIN + "/" + rel
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def https_get(rel):
+    url = url_of(rel)
+    request = urllib.request.Request(url + "?ts-cms=" + uuid.uuid4().hex, headers={
+        "User-Agent": "TohokuCmsDelivery/1.0", "Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=20) as response:
+            return response.status, response.headers.get_content_type(), response.read(MAX_FILE + 1)
+    except urllib.error.HTTPError as exc:
+        return exc.code, "", b""
+
+
+def check_public(rel, data, get=https_get):
+    status, mime, body = get(rel)
+    require(status == 200, f"HTTPS {status} for {url_of(rel)}")
+    require(mime in TYPES[rel.rsplit('.', 1)[-1]], f"unexpected MIME {mime} for {url_of(rel)}")
+    require(body == data, "HTTPS bytes differ for " + url_of(rel))
+
+
+class Server:
+    """Thin FTPS wrapper limited to the /tohoku tree."""
+
+    def __init__(self, ftp):
+        self.ftp = ftp
+
+    @classmethod
+    def connect(cls):
+        require(os.environ.get("CONFIRM_TOHOKU") == "tohoku.rss7.net", "missing exact target confirmation")
+        user, password = os.environ.get("TOHOKU_FTP_USER"), os.environ.get("TOHOKU_FTP_PASSWORD")
+        require(bool(user and password), "FTPS credentials are not configured")
+        ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=30)
+        try:
+            ftp.connect(HOST, 21)
+            ftp.login(user, password)
+            ftp.prot_p()
+            ftp.cwd(ROOT)
+            require(ftp.pwd().rstrip("/") == ROOT, "wrong FTPS directory")
+        except Exception:
+            ftp.close()
+            raise
+        return cls(ftp)
+
+    def close(self):
+        try:
+            self.ftp.quit()
+        except Exception:
+            self.ftp.close()
+
+    def read(self, rel):
+        require(PATH_RE.fullmatch(rel), "blocked FTPS path")
+        buffer = io.BytesIO()
+        try:
+            self.ftp.retrbinary("RETR " + rel, buffer.write)
+        except ftplib.error_perm as exc:
+            if str(exc).startswith("550"):
+                return None
+            raise
+        return buffer.getvalue()
+
+    def ensure_dirs(self, rel):
+        parts = rel.split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            folder = "/".join(parts[:i])
+            try:
+                self.ftp.mkd(folder)
+            except ftplib.error_perm as exc:
+                if not str(exc).startswith("550") and not str(exc).startswith("521"):
+                    raise
+
+    def write(self, rel, data):
+        require(PATH_RE.fullmatch(rel), "blocked FTPS path")
+        self.ensure_dirs(rel)
+        stage = f"{rel}.ts-stage-{uuid.uuid4().hex}"
+        try:
+            self.ftp.storbinary("STOR " + stage, io.BytesIO(data))
+            require(self.read(stage) == data, "FTPS staging bytes differ for " + rel)
+            self.ftp.rename(stage, rel)
+        finally:
+            try:
+                self.ftp.delete(stage)
+            except ftplib.error_perm:
+                pass
+        require(self.read(rel) == data, "FTPS read-back differs for " + rel)
+
+    def delete(self, rel):
+        require(PATH_RE.fullmatch(rel), "blocked FTPS path")
+        self.ftp.delete(rel)
+
+
+def deliver(files, server, mode, scope, get=https_get, say=print):
+    """Returns a log dict. Raises Stop (after rollback) on failure."""
+    remote = {rel: server.read(rel) for rel in files}
+    todo = plan(files, remote, scope)
+    entry = {"mode": mode, "scope": scope, "changed": [
+        {"path": rel, "new": remote[rel] is None, "sha256": sha(files[rel])} for rel in todo]}
+    say(f"PREFLIGHT: {len(files)} built files, {len(todo)} to upload ({scope} scope).")
+    if mode == "preflight" or not todo:
+        entry["result"] = "up to date" if not todo else "preflight only"
+        return entry
+    done = []
+    try:
+        for rel in todo:
+            require(server.read(rel) == remote[rel], "concurrent change on the server: " + rel)
+            done.append(rel)
+            server.write(rel, files[rel])
+        for rel in todo:
+            check_public(rel, files[rel], get)
+        entry["result"] = "published and verified over HTTPS"
+        say(f"PUBLISH OK: {len(todo)} files uploaded and verified byte for byte over HTTPS.")
+        return entry
+    except Exception as exc:
+        failed = []
+        for rel in reversed(done):
+            try:
+                if remote[rel] is None:
+                    if server.read(rel) is not None:
+                        server.delete(rel)
+                else:
+                    server.write(rel, remote[rel])
+            except Exception:
+                failed.append(rel)
+        entry["result"] = "failed; rollback " + ("incomplete: " + ", ".join(failed) if failed else "verified on FTPS")
+        say("ROLLBACK: " + entry["result"])
+        raise Stop(str(exc) if isinstance(exc, Stop) else type(exc).__name__) from exc
+
+
+def test():
+    built = {"index.html": b"<html>home tohoku.rss7.net</html>", "robots.txt": b"User-agent: *\nAllow: /",
+             "sitemap.xml": b"<urlset>https://tohoku.rss7.net/</urlset>", "styles.css": b"body{}",
+             "spots/misawa/index.html": b"<html>spot</html>"}
+
+    class FakeFTP:
+        def __init__(self, files, fail_on=None):
+            self.files, self.fail_on, self.ops = dict(files), fail_on, []
+
+        def read(self, rel):
+            return self.files.get(rel)
+
+        def write(self, rel, data):
+            if rel == self.fail_on and data != self.files.get(rel):
+                raise ftplib.error_temp("451 simulated")
+            self.ops.append("write " + rel)
+            self.files[rel] = data
+
+        def delete(self, rel):
+            self.ops.append("delete " + rel)
+            del self.files[rel]
+
+    def http(ftp):
+        def get(rel):
+            data = ftp.files.get(rel)
+            ext = rel.rsplit(".", 1)[-1]
+            return (200, sorted(TYPES[ext])[0], data) if data is not None else (404, "", b"")
+        return get
+
+    quiet = lambda *_: None
+    # Up to date: nothing written.
+    ftp = FakeFTP(built)
+    assert deliver(built, ftp, "publish", "auto", http(ftp), quiet)["result"] == "up to date" and ftp.ops == []
+    # A new article: article files first, then the pages linking to it.
+    new = dict(built, **{"articles/2026-12-07-a/index.html": b"<html>a</html>", "articles/index.html": b"<html>list</html>",
+                         "articles/default-cover.webp": b"RIFF....WEBP", "index.html": b"<html>home2 tohoku.rss7.net</html>",
+                         "sitemap.xml": b"<urlset>https://tohoku.rss7.net/ a</urlset>"})
+    ftp = FakeFTP(built)
+    log = deliver(new, ftp, "publish", "auto", http(ftp), quiet)
+    assert log["result"].startswith("published"), log
+    assert ftp.files == new
+    assert [op.split()[1] for op in ftp.ops][-3:] == ["articles/index.html", "index.html", "sitemap.xml"], ftp.ops
+    # Preflight never writes.
+    ftp = FakeFTP(built)
+    deliver(new, ftp, "preflight", "auto", http(ftp), quiet)
+    assert ftp.ops == []
+    # Outside the daily scope: refused in auto, allowed in full; robots.txt never.
+    changed_css = dict(built, **{"styles.css": b"body{color:red}"})
+    for scope, ok in (("auto", False), ("full", True)):
+        ftp = FakeFTP(built)
+        try:
+            deliver(changed_css, ftp, "publish", scope, http(ftp), quiet)
+            assert ok
+        except Stop:
+            assert not ok and ftp.ops == []
+    ftp = FakeFTP(built)
+    try:
+        deliver(dict(built, **{"robots.txt": b"User-agent: *\nDisallow: /"}), ftp, "publish", "full", http(ftp), quiet)
+        raise AssertionError("robots change must stop")
+    except Stop:
+        assert ftp.ops == []
+    # Daily limit.
+    many = dict(built, **{f"articles/a{i}/index.html": b"x" for i in range(AUTO_LIMIT + 1)})
+    ftp = FakeFTP(built)
+    try:
+        deliver(many, ftp, "publish", "auto", http(ftp), quiet)
+        raise AssertionError("limit must stop")
+    except Stop:
+        assert ftp.ops == []
+    # Upload failure: earlier uploads are rolled back, new files removed, old bytes restored.
+    ftp = FakeFTP(built, fail_on="index.html")
+    try:
+        deliver(new, ftp, "publish", "auto", http(ftp), quiet)
+        raise AssertionError("failure must raise")
+    except Stop:
+        assert ftp.files == built, sorted(ftp.files)
+    # HTTPS mismatch after upload: rolled back too.
+    ftp = FakeFTP(built)
+    try:
+        deliver(new, ftp, "publish", "auto", lambda rel: (200, "text/html", b"stale"), quiet)
+        raise AssertionError("HTTPS mismatch must raise")
+    except Stop:
+        assert ftp.files == built
+    # Build output checks.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for rel, data in new.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(data)
+        assert load_site(root) == new
+        (root / ".htaccess").write_bytes(b"RewriteEngine On")
+        assert load_site(root) == new, "dotfiles are skipped, never delivered"
+        (root / "Bad Name.html").write_bytes(b"x")
+        try:
+            load_site(root)
+            raise AssertionError("unexpected path must stop")
+        except Stop:
+            pass
+    assert url_of("index.html") == ORIGIN + "/" and url_of("articles/x/index.html") == ORIGIN + "/articles/x/"
+    print("PASS: Tohoku CMS delivery: up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, "
+          "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped)")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    cli.add_argument("mode", choices=("test", "preflight", "publish"))
+    cli.add_argument("--site", type=pathlib.Path)
+    cli.add_argument("--scope", choices=("auto", "full"), default="auto")
+    cli.add_argument("--log", type=pathlib.Path)
+    args = cli.parse_args()
+    if args.mode == "test":
+        test()
+        return
+    if args.site is None:
+        cli.error("--site is required")
+    entry = {"at": dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(timespec="seconds"),
+             "tohoku_commit": os.environ.get("TOHOKU_SHA", "")}
+    code = 0
+    server = None
+    try:
+        files = load_site(args.site)
+        server = Server.connect()
+        entry.update(deliver(files, server, args.mode, args.scope))
+    except Exception as exc:
+        # Keep raw FTPS exception text (which may echo server details) out of the log.
+        entry["error"] = str(exc) if isinstance(exc, Stop) else type(exc).__name__
+        print("Stopped:", entry["error"], flush=True)
+        code = 1
+    finally:
+        if server is not None:
+            server.close()
+        if args.log:
+            args.log.write_text(json.dumps(entry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

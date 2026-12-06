@@ -5,8 +5,8 @@ script compares it with the files on FTPS and uploads only what changed. Other r
 touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rss7.net.
 
     python3 -E deploy.py test
-    python3 -E deploy.py preflight --site DIR [--scope auto|full] [--log FILE]
-    python3 -E deploy.py publish   --site DIR [--scope auto|full] [--log FILE]
+    python3 -E deploy.py preflight --site DIR [--scope auto|full|forecast] [--log FILE]
+    python3 -E deploy.py publish   --site DIR [--scope auto|full|forecast] [--log FILE]
     python3 -E deploy.py selftest  [--log FILE]
 
 selftest (manual): proves the real FTPS/HTTPS path without touching any site file. It uploads a new file
@@ -16,6 +16,11 @@ selftest (manual): proves the real FTPS/HTTPS path without touching any site fil
 
 scope auto (the scheduled run): only index.html, sitemap.xml and articles/** may change, at most 20 files.
           Anything else differing (styles, spot pages, robots.txt ...) stops the run: use a manual full run.
+scope forecast (the hourly wave-forecast refresh, tohoku-forecast-refresh.yml): uploads only the files the
+          forecast owns, spots/<id>/index.html and data/forecast/<name>.json, at most 40. Other differing files
+          (an article not yet delivered by the CMS run, a design change awaiting a manual full run) are skipped
+          and listed in the log, so the two scheduled jobs never block each other.
+          In scope auto the forecast-owned files are skipped the same way (the CMS build has no forecasts).
 scope full (manual run by the owner): any built file may change, robots.txt still never changes here.
 Dotfiles in the build (.htaccess and other server rules) are skipped: they are delivered by hand only.
 Nothing is ever deleted on the server except a file this run created and then rolled back.
@@ -47,6 +52,8 @@ TYPES = {"html": {"text/html"}, "css": {"text/css"}, "js": {"application/javascr
 MAX_FILE = 2_000_000
 MAX_FILES = 5000  # safety rail; a hash manifest replaces full read-back before ~1,000 files (see docs)
 AUTO_LIMIT = 20
+FORECAST_LIMIT = 40
+FORECAST_RE = re.compile(r"spots/[a-z0-9]+(?:-[a-z0-9]+)*/index\.html|data/forecast/[a-z0-9]+(?:-[a-z0-9]+)*\.json")
 NEVER = {"robots.txt"}
 
 
@@ -96,9 +103,13 @@ def plan(files, remote, scope):
     for rel in changed:
         require(rel not in NEVER, rel + " differs from production; it is never changed by this workflow")
     if scope == "auto":
+        changed = [rel for rel in changed if not FORECAST_RE.fullmatch(rel)]  # delivered by the forecast refresh
         outside = [rel for rel in changed if not in_auto_scope(rel)]
         require(not outside, "changes outside the daily scope need a manual full run: " + ", ".join(outside[:10]))
         require(len(changed) <= AUTO_LIMIT, f"{len(changed)} files changed; the daily limit is {AUTO_LIMIT}")
+    if scope == "forecast":
+        changed = [rel for rel in changed if FORECAST_RE.fullmatch(rel)]  # everything else belongs to other runs
+        require(len(changed) <= FORECAST_LIMIT, f"{len(changed)} files changed; the forecast limit is {FORECAST_LIMIT}")
     # New article files first, the pages that link to them last.
     order = lambda rel: (rel in ("index.html", "sitemap.xml", "articles/index.html"), rel)
     return sorted(changed, key=order)
@@ -211,6 +222,9 @@ def deliver(files, server, mode, scope, get=https_get, say=print):
     todo = plan(files, remote, scope)
     entry = {"mode": mode, "scope": scope, "changed": [
         {"path": rel, "new": remote[rel] is None, "sha256": sha(files[rel])} for rel in todo]}
+    skipped = sorted(rel for rel in files if remote.get(rel) != files[rel] and rel not in todo)
+    if skipped:
+        entry["skipped_other_job"] = skipped
     say(f"PREFLIGHT: {len(files)} built files, {len(todo)} to upload ({scope} scope).")
     if mode == "preflight" or not todo:
         entry["result"] = "up to date" if not todo else "preflight only"
@@ -338,6 +352,33 @@ def test():
         raise AssertionError("limit must stop")
     except Stop:
         assert ftp.ops == []
+    # Forecast scope: only spot pages and data/forecast/*.json are uploaded; other differences are skipped.
+    spots = dict(built, **{"spots/misawa/index.html": b"<html>spot with forecast</html>",
+                           "data/forecast/misawa.json": b"{}", "data/forecast/snapshot.json": b"{}"})
+    ftp = FakeFTP(built)
+    assert deliver(spots, ftp, "publish", "forecast", http(ftp), quiet)["result"].startswith("published") and ftp.files == spots
+    mixed = dict(new, **{"spots/misawa/index.html": b"<html>spot with forecast</html>", "styles.css": b"body{color:red}"})
+    ftp = FakeFTP(built)
+    log = deliver(mixed, ftp, "publish", "forecast", http(ftp), quiet)
+    assert sorted(op.split()[1] for op in ftp.ops) == ["spots/misawa/index.html"], ftp.ops
+    assert "articles/index.html" in log["skipped_other_job"] and "styles.css" in log["skipped_other_job"]
+    for odd in ("spots/misawa/extra.html", "data/forecast/../x.json", "data/forecast/sub/x.json"):
+        ftp = FakeFTP(built)
+        log = deliver(dict(built, **{odd: b"x"}), ftp, "publish", "forecast", http(ftp), quiet)
+        assert ftp.ops == [] and log["result"] == "up to date", odd
+    many_spots = dict(built, **{f"spots/s{i}/index.html": b"x" for i in range(FORECAST_LIMIT + 1)})
+    ftp = FakeFTP(built)
+    try:
+        deliver(many_spots, ftp, "publish", "forecast", http(ftp), quiet)
+        raise AssertionError("forecast limit must stop")
+    except Stop:
+        assert ftp.ops == []
+    # The CMS run (auto) leaves forecast-owned files alone instead of stopping.
+    on_server = dict(built, **{"spots/misawa/index.html": b"<html>spot with forecast</html>", "data/forecast/misawa.json": b"{}"})
+    ftp = FakeFTP(on_server)
+    log = deliver(dict(new, **{"data/forecast/misawa.json": b"{}"}), ftp, "publish", "auto", http(ftp), quiet)
+    assert ftp.files["spots/misawa/index.html"] == b"<html>spot with forecast</html>"
+    assert log["skipped_other_job"] == ["spots/misawa/index.html"] and log["result"].startswith("published")
     # Upload failure: earlier uploads are rolled back, new files removed, old bytes restored.
     ftp = FakeFTP(built, fail_on="index.html")
     try:
@@ -379,7 +420,7 @@ def test():
         raise AssertionError("HTTPS mismatch must fail the self-test")
     except Stop:
         assert ftp.files == built
-    print("PASS: Tohoku CMS delivery: up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, "
+    print("PASS: Tohoku CMS delivery: up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, forecast scope (own files only, others skipped both ways) and limit, "
           "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped), self-test restores the server")
 
 
@@ -387,7 +428,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("mode", choices=("test", "preflight", "publish", "selftest"))
     cli.add_argument("--site", type=pathlib.Path)
-    cli.add_argument("--scope", choices=("auto", "full"), default="auto")
+    cli.add_argument("--scope", choices=("auto", "full", "forecast"), default="auto")
     cli.add_argument("--log", type=pathlib.Path)
     args = cli.parse_args()
     if args.mode == "test":

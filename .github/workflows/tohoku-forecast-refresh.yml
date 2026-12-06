@@ -1,0 +1,93 @@
+# Tohoku-only: refresh the wave forecasts on the spot pages of tohoku.rss7.net every hour (owner decision 2026-12-06, option A).
+# Fetches Open-Meteo forecasts and JMA tide tables with oosaka0123-sudo/tohoku-surfer-ks
+# scripts/refresh_public_forecast.py (one batched request per API for all 15 spots; tide tables reused while they
+# cover the next 3 days), builds static HTML and data/forecast/*.json and uploads only those files (deploy.py scope
+# forecast). A failed fetch keeps the previous good data from the site with a visible delay notice.
+# Files of the CMS run (articles, home, sitemap) are skipped here, and the CMS run skips the forecast files.
+# Forecasts appear on a spot page only when the Tohoku repo's site/forecast-gate.json is open for it; while the gate is
+# closed nothing is fetched and the build equals production, so a run uploads nothing.
+# Scheduled runs do nothing until the repository variable TOHOKU_FORECAST_AUTODEPLOY is 'true'.
+# Other regional sites, the chat.rss7.net deploy and every other workflow are untouched.
+name: Tohoku forecast refresh
+run-name: Tohoku forecast ${{ inputs.mode || (github.event_name == 'pull_request' && 'test' || 'scheduled') }}
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/tohoku-cms-daily/**', '.github/workflows/tohoku-forecast-refresh.yml']
+  schedule:
+    - cron: '12 * * * *'   # every hour at :12 (the CMS runs use :05/:20/:35/:50 from 08:05 to 10:20 JST)
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+        description: preflight = fetch, build and compare only; publish = upload changed forecast files
+permissions:
+  contents: read
+concurrency:
+  # Shared with the CMS delivery so only one Tohoku FTPS run happens at a time.
+  group: ${{ github.event_name == 'pull_request' && format('tohoku-forecast-test-{0}', github.event.pull_request.number) || 'tohoku-domain-bootstrap' }}
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main' && (
+        (github.event_name == 'schedule' && vars.TOHOKU_FORECAST_AUTODEPLOY == 'true') ||
+        (github.event_name == 'workflow_dispatch' && github.actor == 'oosaka0123-sudo')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests (scopes, limits, rollback)
+        run: python3 -E ops/tohoku-cms-daily/deploy.py test
+      - name: Check out the Tohoku site source (read-only token)
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/tohoku-surfer-ks
+          ref: main
+          path: tohoku-src
+          token: ${{ secrets.TOHOKU_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Fetch forecasts and build the Tohoku site
+        if: github.event_name != 'pull_request'
+        id: build
+        run: |
+          set -euo pipefail
+          python3 tohoku-src/tests/site_build_check.py
+          python3 tohoku-src/tests/forecast_pages_check.py
+          python3 tohoku-src/tests/forecast_refresh_check.py
+          python3 tohoku-src/scripts/refresh_public_forecast.py --output "$RUNNER_TEMP/site" --report "$RUNNER_TEMP/tohoku-forecast-report.json"
+          echo "sha=$(git -C tohoku-src rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          { echo '```json'; cat "$RUNNER_TEMP/tohoku-forecast-report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Deliver changed forecast files to tohoku.rss7.net
+        if: github.event_name != 'pull_request'
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+          TOHOKU_SHA: ${{ steps.build.outputs.sha }}
+          CONFIRM_TOHOKU: tohoku.rss7.net
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in preflight|publish) ;; *) exit 1 ;; esac
+          status=0
+          python3 -E ops/tohoku-cms-daily/deploy.py "$MODE" --site "$RUNNER_TEMP/site" --scope forecast \
+            --log "$RUNNER_TEMP/tohoku-forecast-delivery.json" || status=$?
+          { echo '```json'; cat "$RUNNER_TEMP/tohoku-forecast-delivery.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Keep the logs
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tohoku-forecast-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/tohoku-forecast-report.json
+            ${{ runner.temp }}/tohoku-forecast-delivery.json
+          if-no-files-found: ignore
+          retention-days: 30

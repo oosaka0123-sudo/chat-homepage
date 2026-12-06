@@ -11,6 +11,7 @@ touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rs
 scope auto (the scheduled run): only index.html, sitemap.xml and articles/** may change, at most 20 files.
           Anything else differing (styles, spot pages, robots.txt ...) stops the run: use a manual full run.
 scope full (manual run by the owner): any built file may change, robots.txt still never changes here.
+Dotfiles in the build (.htaccess and other server rules) are skipped: they are delivered by hand only.
 Nothing is ever deleted on the server except a file this run created and then rolled back.
 Every upload is staged under a temporary name, read back, renamed, then checked over HTTPS byte for byte.
 On any failure the previous bytes are restored (new files removed) and the run fails.
@@ -65,6 +66,8 @@ def load_site(folder):
         if not path.is_file():
             continue
         rel = path.relative_to(folder).as_posix()
+        if any(part.startswith(".") for part in rel.split("/")):
+            continue  # server rules such as .htaccess are never delivered by this workflow
         require(PATH_RE.fullmatch(rel) and ".." not in rel, "unexpected path in build output: " + rel)
         require(rel.rsplit(".", 1)[-1] in TYPES, "unexpected file type in build output: " + rel)
         data = path.read_bytes()
@@ -324,15 +327,17 @@ def test():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_bytes(data)
         assert load_site(root) == new
-        (root / ".htaccess").write_bytes(b"x")
+        (root / ".htaccess").write_bytes(b"RewriteEngine On")
+        assert load_site(root) == new, "dotfiles are skipped, never delivered"
+        (root / "Bad Name.html").write_bytes(b"x")
         try:
             load_site(root)
-            raise AssertionError("dotfile must stop")
+            raise AssertionError("unexpected path must stop")
         except Stop:
             pass
     assert url_of("index.html") == ORIGIN + "/" and url_of("articles/x/index.html") == ORIGIN + "/articles/x/"
     print("PASS: Tohoku CMS delivery: up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, "
-          "robots never changed, rollback on FTPS and HTTPS failure, build output checks")
+          "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped)")
 
 
 def main():

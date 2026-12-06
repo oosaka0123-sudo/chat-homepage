@@ -27,6 +27,14 @@ on:
         default: auto
         required: true
         description: auto = articles, home and sitemap only; full = any built file (robots.txt never)
+      source_sha:
+        type: string
+        required: false
+        description: Tohoku commit (40 hex) to build. preflight - empty = current main; publish - required, the one preflight reported
+      site_digest:
+        type: string
+        required: false
+        description: publish - required, the build digest preflight reported (refused if the build differs)
 permissions:
   contents: read
 concurrency:
@@ -47,6 +55,19 @@ jobs:
           persist-credentials: false
       - name: Offline tests (scope, order, rollback)
         run: python3 -E ops/tohoku-cms-daily/deploy.py test
+      - name: Check the pin (a manual publish delivers only the build a preflight reported)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'selftest'
+        env:
+          MODE: ${{ inputs.mode }}
+          PIN_SHA: ${{ inputs.source_sha }}
+          PIN_DIGEST: ${{ inputs.site_digest }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PIN_SHA" ] && ! [[ "$PIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::source_sha must be a full 40-character commit id"; exit 1; fi
+          if [ -n "$PIN_DIGEST" ] && ! [[ "$PIN_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then echo "::error::site_digest must be 64 hex characters"; exit 1; fi
+          if [ "$MODE" = publish ] && { [ -z "$PIN_SHA" ] || [ -z "$PIN_DIGEST" ]; }; then
+            echo "::error::publish needs source_sha and site_digest from a preflight run"; exit 1
+          fi
       - name: Require the Tohoku read-only deploy key
         if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
         env:
@@ -58,25 +79,38 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: oosaka0123-sudo/tohoku-surfer-ks
-          ref: main
+          ref: ${{ inputs.source_sha || 'main' }}
+          fetch-depth: 0
           path: tohoku-src
           ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
           persist-credentials: false
       - name: Build the Tohoku site
         if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
         id: build
+        env:
+          PIN_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
+          head=$(git -C tohoku-src rev-parse HEAD)
+          # The commit must be the pinned one (if any) and part of main (no other branch is ever delivered).
+          if [ -n "$PIN_SHA" ] && [ "$head" != "$PIN_SHA" ]; then echo "::error::checked out $head, not the pinned $PIN_SHA"; exit 1; fi
+          git -C tohoku-src merge-base --is-ancestor "$head" origin/main || { echo "::error::$head is not on Tohoku main"; exit 1; }
           python3 tohoku-src/tests/site_build_check.py
           python3 tohoku-src/tests/cms_check.py
           python3 tohoku-src/scripts/build_site.py --output "$RUNNER_TEMP/site"
-          echo "sha=$(git -C tohoku-src rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          digest=$(python3 -E ops/tohoku-cms-daily/deploy.py digest --site "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/tohoku-site-manifest.sha256")
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          { echo "Tohoku source_sha: \`$head\`"; echo; echo "site_digest: \`$digest\`"; echo;
+            echo "To publish exactly this build, run mode=publish with these two values."; } >> "$GITHUB_STEP_SUMMARY"
       - name: Deliver changed files to tohoku.rss7.net
         if: github.event_name != 'pull_request'
         env:
           MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
           SCOPE: ${{ github.event_name == 'schedule' && 'auto' || inputs.scope }}
           TOHOKU_SHA: ${{ steps.build.outputs.sha }}
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
+          PIN_DIGEST: ${{ inputs.site_digest }}
           CONFIRM_TOHOKU: tohoku.rss7.net
           TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
@@ -88,7 +122,10 @@ jobs:
           if [ "$MODE" = selftest ]; then
             python3 -E ops/tohoku-cms-daily/deploy.py selftest --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
           else
+            # Manual publish: the digest preflight reported. Scheduled run: the digest of this job's own build.
+            expect="${PIN_DIGEST:-$BUILD_DIGEST}"
             python3 -E ops/tohoku-cms-daily/deploy.py "$MODE" --site "$RUNNER_TEMP/site" --scope "$SCOPE" \
+              --source-sha "$TOHOKU_SHA" --expect-digest "$expect" \
               --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
           fi
           { echo '```json'; cat "$RUNNER_TEMP/tohoku-cms-delivery.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -98,6 +135,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tohoku-cms-delivery-${{ github.run_id }}
-          path: ${{ runner.temp }}/tohoku-cms-delivery.json
+          path: |
+            ${{ runner.temp }}/tohoku-cms-delivery.json
+            ${{ runner.temp }}/tohoku-site-manifest.sha256
           if-no-files-found: ignore
           retention-days: 90

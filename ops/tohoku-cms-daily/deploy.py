@@ -8,6 +8,13 @@ touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rs
     python3 -E deploy.py preflight --site DIR [--scope auto|full|forecast] [--log FILE]
     python3 -E deploy.py publish   --site DIR [--scope auto|full|forecast] [--log FILE]
     python3 -E deploy.py selftest  [--log FILE]
+    python3 -E deploy.py digest    --site DIR [--manifest FILE]   # prints the build digest (publish --expect-digest)
+
+Pinning (no change between review and delivery): preflight and publish take --source-sha (the 40-hex Tohoku
+commit the build was made from, checked by the workflow) and record it with the build digest in the log.
+The build digest is the SHA-256 of a sha256sum-style manifest of every delivered file (sorted, dotfiles
+excluded as below). publish --expect-digest HEX refuses to upload anything unless the build is byte for byte
+the one reviewed by preflight; the workflow requires it, with the source SHA, for every manual publish.
 
 selftest (manual): proves the real FTPS/HTTPS path without touching any site file. It uploads a new file
           ts-deploy-selftest-<random>.txt (staged name, read-back, rename), checks it over HTTPS, replaces it
@@ -91,6 +98,29 @@ def load_site(folder):
         require(must in files, "build output lacks " + must)
     require(b"tohoku.rss7.net" in files["sitemap.xml"], "sitemap is not the Tohoku sitemap")
     return files
+
+
+def site_manifest(files):
+    """sha256sum-style lines 'sha256  path', sorted by path, of the files this script would deliver."""
+    return "".join(f"{sha(files[rel])}  {rel}\n" for rel in sorted(files))
+
+
+def site_digest(files):
+    """SHA-256 of site_manifest(files): one value that names the exact build."""
+    return sha(site_manifest(files).encode())
+
+
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def check_pin(files, expect_digest):
+    """Stop unless the build is the reviewed one. Returns the digest."""
+    digest = site_digest(files)
+    if expect_digest is not None:
+        require(DIGEST_RE.fullmatch(expect_digest or ""), "--expect-digest must be 64 lower-case hex characters")
+        require(digest == expect_digest, f"build digest {digest} differs from the reviewed {expect_digest}; run preflight again")
+    return digest
 
 
 def in_auto_scope(rel):
@@ -216,11 +246,13 @@ class Server:
         self.ftp.delete(rel)
 
 
-def deliver(files, server, mode, scope, get=https_get, say=print):
-    """Returns a log dict. Raises Stop (after rollback) on failure."""
+def deliver(files, server, mode, scope, get=https_get, say=print, expect_digest=None):
+    """Returns a log dict. Raises Stop (after rollback) on failure. Nothing is read or written on the server
+    when expect_digest is given and the build differs from it."""
+    digest = check_pin(files, expect_digest)
     remote = {rel: server.read(rel) for rel in files}
     todo = plan(files, remote, scope)
-    entry = {"mode": mode, "scope": scope, "changed": [
+    entry = {"mode": mode, "scope": scope, "site_digest": digest, "changed": [
         {"path": rel, "new": remote[rel] is None, "sha256": sha(files[rel])} for rel in todo]}
     skipped = sorted(rel for rel in files if remote.get(rel) != files[rel] and rel not in todo)
     if skipped:
@@ -420,24 +452,53 @@ def test():
         raise AssertionError("HTTPS mismatch must fail the self-test")
     except Stop:
         assert ftp.files == built
-    print("PASS: Tohoku CMS delivery: up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, forecast scope (own files only, others skipped both ways) and limit, "
+    # Pinning: the digest names the exact build; a different build is refused before the server is touched.
+    digest = site_digest(built)
+    assert re.fullmatch(r"[0-9a-f]{64}", digest) and site_digest(dict(reversed(list(built.items())))) == digest
+    assert site_digest(dict(built, **{"index.html": b"<html>other tohoku.rss7.net</html>"})) != digest
+    assert site_digest(dict(built, **{"extra.html": b"x"})) != digest
+    class NoServer:
+        def read(self, rel):
+            raise AssertionError("the server must not be touched when the digest differs")
+    for bad in ("0" * 64, "XYZ", ""):
+        try:
+            deliver(built, NoServer(), "publish", "full", say=quiet, expect_digest=bad)
+            raise AssertionError("a different or malformed digest must stop the publish")
+        except Stop:
+            pass
+    ftp = FakeFTP({"robots.txt": built["robots.txt"]})
+    log = deliver(built, ftp, "publish", "full", http(ftp), quiet, expect_digest=digest)
+    assert log["site_digest"] == digest and log["result"].startswith("published")
+    print("PASS: Tohoku CMS delivery: build digest pin (reviewed build only, server untouched otherwise), up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, forecast scope (own files only, others skipped both ways) and limit, "
           "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped), self-test restores the server")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    cli.add_argument("mode", choices=("test", "preflight", "publish", "selftest"))
+    cli.add_argument("mode", choices=("test", "preflight", "publish", "selftest", "digest"))
     cli.add_argument("--site", type=pathlib.Path)
     cli.add_argument("--scope", choices=("auto", "full", "forecast"), default="auto")
     cli.add_argument("--log", type=pathlib.Path)
+    cli.add_argument("--source-sha", help="Tohoku commit the build was made from (40 hex), recorded in the log")
+    cli.add_argument("--expect-digest", help="publish/preflight: refuse unless the build digest equals this")
+    cli.add_argument("--manifest", type=pathlib.Path, help="digest: also write the manifest (sha256sum format) here")
     args = cli.parse_args()
     if args.mode == "test":
         test()
         return
     if args.site is None and args.mode != "selftest":
         cli.error("--site is required")
+    source = args.source_sha if args.source_sha is not None else os.environ.get("TOHOKU_SHA", "")
+    if args.source_sha is not None and not SHA_RE.fullmatch(args.source_sha):
+        cli.error("--source-sha must be a full 40-character lower-case commit id")
+    if args.mode == "digest":
+        files = load_site(args.site)
+        if args.manifest:
+            args.manifest.write_text(site_manifest(files), encoding="utf-8")
+        print(site_digest(files))
+        return
     entry = {"at": dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(timespec="seconds"),
-             "tohoku_commit": os.environ.get("TOHOKU_SHA", "")}
+             "tohoku_commit": source, "source_sha": source}
     code = 0
     server = None
     try:
@@ -446,8 +507,9 @@ def main():
             entry.update(selftest(server, stamp=entry["at"]))
         else:
             files = load_site(args.site)
+            entry["site_digest"] = check_pin(files, args.expect_digest)  # before any connection
             server = Server.connect()
-            entry.update(deliver(files, server, args.mode, args.scope))
+            entry.update(deliver(files, server, args.mode, args.scope, expect_digest=args.expect_digest))
     except Exception as exc:
         # Keep raw FTPS exception text (which may echo server details) out of the log.
         entry["error"] = str(exc) if isinstance(exc, Stop) else type(exc).__name__

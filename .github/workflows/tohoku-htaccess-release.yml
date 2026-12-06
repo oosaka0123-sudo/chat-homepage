@@ -1,0 +1,81 @@
+# Tohoku-only: place the reviewed /tohoku/.htaccess (HTTP -> HTTPS 301, ErrorDocument 404) on tohoku.rss7.net.
+# Source: oosaka0123-sudo/tohoku-surfer-ks main (T20 #32, PR #36), pinned by SHA-256 in ops/tohoku-htaccess-20261206/release.py.
+# Manual only (owner). Run preflight first. Publish uploads only when the server has no .htaccess, verifies
+# HTTP 301 / missing-URL 404 / pages 200 over the network, and deletes the new file again on any failure.
+# Other regional sites, the chat.rss7.net deploy and every other workflow are untouched.
+name: Tohoku .htaccess release
+run-name: Tohoku .htaccess ${{ inputs.mode || 'test' }}
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/tohoku-htaccess-20261206/**', '.github/workflows/tohoku-htaccess-release.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+        description: preflight = read-only check; publish = upload, verify, roll back on failure
+permissions:
+  contents: read
+concurrency:
+  # Shared with the other Tohoku deliveries so only one Tohoku FTPS run happens at a time.
+  group: ${{ github.event_name == 'pull_request' && format('tohoku-htaccess-test-{0}', github.event.pull_request.number) || 'tohoku-domain-bootstrap' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main' &&
+        github.event_name == 'workflow_dispatch' && github.actor == 'oosaka0123-sudo')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests (pinned rules, rollback)
+        run: python3 -E ops/tohoku-htaccess-20261206/release.py test
+      - name: Require the Tohoku read-only deploy key
+        if: github.event_name != 'pull_request'
+        env:
+          SOURCE_KEY: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
+        run: |
+          test -n "$SOURCE_KEY" || { echo "::error::Dedicated Tohoku read-only deploy key is not configured"; exit 1; }
+      - name: Check out the Tohoku site source (read-only deploy key)
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/tohoku-surfer-ks
+          ref: main
+          path: tohoku-src
+          ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Build the Tohoku site
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 tohoku-src/tests/site_build_check.py
+          python3 tohoku-src/scripts/build_site.py --output "$RUNNER_TEMP/site"
+      - name: Place and verify /tohoku/.htaccess
+        if: github.event_name != 'pull_request'
+        env:
+          CONFIRM_TOHOKU: tohoku.rss7.net
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 -E ops/tohoku-htaccess-20261206/release.py "${{ inputs.mode }}" --site "$RUNNER_TEMP/site" \
+            --log "$RUNNER_TEMP/tohoku-htaccess.json" || status=$?
+          { echo '```json'; cat "$RUNNER_TEMP/tohoku-htaccess.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Keep the log
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tohoku-htaccess-${{ github.run_id }}
+          path: ${{ runner.temp }}/tohoku-htaccess.json
+          if-no-files-found: ignore
+          retention-days: 90

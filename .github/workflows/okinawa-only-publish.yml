@@ -75,6 +75,12 @@ jobs:
                       if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
                           raise SystemExit(f"Unapproved Sunabe hero media: {name}")
                   public_files |= set(sunabe_media)
+              guide_media = {"media/sunabe-guide-01.mp4":"e13e6d27e854a9d7df988619f5f43213e9c7952a9613fbbd37f7730bae0fb9a1","media/sunabe-guide-02.mp4":"ff2007156ea9b7d268d59e01a992c58307f527e87370f37f0f1479052885112b","media/sunabe-guide-poster.jpg":"58a18860643b8b60b35dc7a364ad93a990edba78c4b4f6d6ce3130d303340478"}
+              if "guides/sunabe/index.html" in files and b'data-guide-toggle' in bundle.read("guides/sunabe/index.html"):
+                  for name, digest in guide_media.items():
+                      if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
+                          raise SystemExit(f"Unapproved Sunabe guide media: {name}")
+                  public_files |= set(guide_media)
               # Backward-compatible opt-in: the index and the approved article travel together.
               blog = {"blog/index.html", "blog/2026-12-06/index.html"}
               if files & blog:
@@ -225,6 +231,9 @@ jobs:
           fi
           if [ -f okinawa-public/media/sunabe-hero-01.mp4 ]; then
             files+=("media/sunabe-hero-01.mp4" "media/sunabe-hero-02.mp4" "media/sunabe-hero-poster.jpg")
+          fi
+          if [ -f okinawa-public/media/sunabe-guide-01.mp4 ]; then
+            files+=("media/sunabe-guide-01.mp4" "media/sunabe-guide-02.mp4" "media/sunabe-guide-poster.jpg")
           fi
           if [ -f okinawa-public/blog/index.html ]; then
             files+=("blog/index.html" "blog/2026-12-06/index.html")

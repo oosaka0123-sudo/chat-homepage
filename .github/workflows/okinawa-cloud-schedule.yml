@@ -198,6 +198,8 @@ jobs:
               expected |= set(media)
           sunabe_media = {"media/sunabe-hero-01.mp4":"b8feac6b7849aba17e96b4e4997e8bbd3e86429db02745f9f7a925e357d31f0e","media/sunabe-hero-02.mp4":"652617f4b20de48c2959bf766b31998bc92934a5472246a817f988914f753459","media/sunabe-hero-poster.jpg":"2d0f44a1b746328f5683e1a01455f0fd226004d411bdcddf761177888e21894e"}
           if b'ks-fo-sunabe' in (root / "spots/sunabe/index.html").read_bytes():
+              if b"sunabe-hero-03.mp4" in (root / "spots/sunabe/index.html").read_bytes():
+                  sunabe_media["media/sunabe-hero-03.mp4"] = "50343b61abae397475a8a1a5ba48d59bc4c1bb236abac671fb3482ca725fde67"
               for name, digest in sunabe_media.items():
                   if not (root / name).is_file() or hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
                       raise SystemExit(f"Unapproved Sunabe hero media: {name}")

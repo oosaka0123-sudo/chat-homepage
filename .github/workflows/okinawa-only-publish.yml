@@ -69,6 +69,12 @@ jobs:
                       if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
                           raise SystemExit(f"Unapproved Okinawa hero media: {name}")
                   public_files |= set(media)
+              sunabe_media = {"media/sunabe-hero-01.mp4":"b8feac6b7849aba17e96b4e4997e8bbd3e86429db02745f9f7a925e357d31f0e","media/sunabe-hero-02.mp4":"652617f4b20de48c2959bf766b31998bc92934a5472246a817f988914f753459","media/sunabe-hero-poster.jpg":"2d0f44a1b746328f5683e1a01455f0fd226004d411bdcddf761177888e21894e"}
+              if b'ks-fo-sunabe' in bundle.read("spots/sunabe/index.html"):
+                  for name, digest in sunabe_media.items():
+                      if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
+                          raise SystemExit(f"Unapproved Sunabe hero media: {name}")
+                  public_files |= set(sunabe_media)
               # Backward-compatible opt-in: the index and the approved article travel together.
               blog = {"blog/index.html", "blog/2026-12-06/index.html"}
               if files & blog:
@@ -216,6 +222,9 @@ jobs:
           done
           if [ -d okinawa-public/media ]; then
             files+=("media/okinawa-hero-muted.mp4" "media/okinawa-hero-poster.jpg")
+          fi
+          if [ -f okinawa-public/media/sunabe-hero-01.mp4 ]; then
+            files+=("media/sunabe-hero-01.mp4" "media/sunabe-hero-02.mp4" "media/sunabe-hero-poster.jpg")
           fi
           if [ -f okinawa-public/blog/index.html ]; then
             files+=("blog/index.html" "blog/2026-12-06/index.html")

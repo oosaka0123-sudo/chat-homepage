@@ -60,7 +60,13 @@ jobs:
                   matches=list(re.finditer(pat,raw,re.S))
                   g.need(len(matches)==1,'Expected single block: '+slug+' '+kind.decode())
                   return matches[0]
-              return block(b'WINDY',b'-windy'),block(b'GOOGLE_MAP',b'-access-map')
+              w=block(b'WINDY',b'-windy')
+              # Kugenuma production has an empty legacy map marker pair above its graph.
+              # Match the actual section, optionally including adjacent markers.
+              pat=rb'(?:<!-- [A-Z_]+_GOOGLE_MAP_START -->\s*)?<section\b[^>]*\bid="'+ident+rb'-access-map"[^>]*>.*?</section>(?:\s*<!-- [A-Z_]+_GOOGLE_MAP_END -->)?'
+              matches=list(re.finditer(pat,raw,re.S))
+              g.need(len(matches)==1,'Expected single access section: '+slug)
+              return w,matches[0]
           def ordered(raw,slug):
               w,a=ranges(raw,slug)
               info=raw.index(b'aria-labelledby="spot-info-title"')

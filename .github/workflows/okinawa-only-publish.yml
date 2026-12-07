@@ -71,6 +71,9 @@ jobs:
                   public_files |= set(media)
               # Backward-compatible opt-in: the index and the approved article travel together.
               blog = {"blog/index.html", "blog/2026-12-06/index.html"}
+              next_article = "blog/2026-12-07/index.html"
+              if next_article in files:
+                  blog.add(next_article)
               if files & blog:
                   if not blog <= files:
                       raise SystemExit("Incomplete Okinawa blog bundle.")
@@ -208,6 +211,9 @@ jobs:
           fi
           if [ -f okinawa-public/blog/index.html ]; then
             files+=("blog/index.html" "blog/2026-12-06/index.html")
+            if [ -f "okinawa-public/blog/2026-12-07/index.html" ]; then
+              files+=("blog/2026-12-07/index.html")
+            fi
           fi
           for file in "${files[@]}"; do verify_file "$file"; done
           echo "All ${#files[@]} Okinawa public files verified byte-for-byte."

@@ -7,7 +7,7 @@ class Fake:
     def __init__(self):
         self.dirs = {ROOT, ROOT+"/spots", ROOT+"/spots/kizakihama"}
         self.files = {ROOT+"/index.html": b"root", ROOT+"/"+SPOT:
-                      b'<link rel="canonical" href="https://kyushu.rss7.net/spots/kizakihama/">noindex<section id="articles">'+OLD+b'</section>'}
+                      b'<link rel="canonical" href="https://kyushu.rss7.net/spots/kizakihama/"><meta name="robots" content="index,follow"><section id="articles">'+OLD+b'</section>'}
         self.cwd(ROOT)
         self.changes=[]
         self.fail_blog = False

@@ -80,7 +80,7 @@ jobs:
           stage={spot:replace_section(before[spot],prior[spot],new[spot],sid),guide:before[guide]}
           for id in ('access','parking','faq','sources'):
               stage[guide]=replace_section(stage[guide],prior[guide],new[guide],id)
-          g.need(b'994-20' in stage[guide] and b'kamogawa-sakaori' in stage[guide] and b'35.12166%2C140.13577' not in section(stage[spot],sid),'Corrected destination absent')
+          g.need(b'994-20' in stage[guide] and b'https://www.city.kamogawa.lg.jp/map/sakaoripark.html' in stage[guide] and b'35.12166%2C140.13577' not in section(stage[spot],sid),'Corrected destination absent')
           g.record(Path(os.environ['RUNNER_TEMP'])/'maruki-release',before,stage)
           print('PASS: two Maruki pages only; access, parking, FAQ and sources; forecast and other HTML preserved')
           if os.environ['PUBLISH']!='true':

@@ -173,6 +173,7 @@ jobs:
           for f in scripts/*.php tests/*.php; do php -l "$f"; done
           php tests/tide_jma_smoke.php
           node tests/okinawa_pages_smoke.cjs build/pages
+          if [ -f guides/sunabe/index.html ]; then python3 scripts/build_sunabe_guide_preview.py --check-production; fi
       - name: Verify all 12 forecasts and archive only approved public files
         run: |
           set -euo pipefail
@@ -203,6 +204,18 @@ jobs:
                   if not page.is_file() or ('rel="canonical" href="https://okinawa.rss7.net' + path + '"').encode() not in page.read_bytes():
                       raise SystemExit(f"Missing or invalid Okinawa blog page: {name}")
               expected |= blog
+          # Reviewed optional Sunabe-only guide; older rollback bundles remain valid.
+          guide = "guides/sunabe/index.html"
+          url = b"https://okinawa.rss7.net/guides/sunabe/"
+          if guide in actual:
+              content = (root / guide).read_bytes()
+              if b'rel="canonical" href="' + url + b'"' not in content or b'content="index,follow"' not in content or b'https://okinawa.rss7.net/spots/sunabe/' not in content:
+                  raise SystemExit("Invalid Sunabe guide")
+              if url not in (root / "sitemap.xml").read_bytes() or b"guides/sunabe/" not in (root / "spots/sunabe/index.html").read_bytes():
+                  raise SystemExit("Sunabe guide is not linked")
+              expected.add(guide)
+          elif url in (root / "sitemap.xml").read_bytes():
+              raise SystemExit("Sunabe guide missing from bundle")
           # The source builder produces an empty GitHub Pages marker. The FTPS
           # bridge intentionally never publishes it; reject every other extra.
           marker = root / ".nojekyll"

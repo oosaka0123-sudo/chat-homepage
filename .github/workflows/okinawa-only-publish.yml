@@ -81,7 +81,7 @@ jobs:
                       if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
                           raise SystemExit(f"Unapproved Sunabe guide media: {name}")
                   public_files |= set(guide_media)
-              # Backward-compatible opt-in: the index and the approved article travel together.
+              # Accept legacy archives for compatibility; wave publishing never writes blog files.
               blog = {"blog/index.html", "blog/2026-12-06/index.html"}
               if files & blog:
                   if not blog <= files:
@@ -130,7 +130,7 @@ jobs:
                   if ('rel="canonical" href="https://okinawa.rss7.net' + path + '"').encode() not in bundle.read(page):
                       raise SystemExit(f"Okinawa canonical URL missing from {page}.")
               root = Path("okinawa-public")
-              for name in sorted(public_files):
+              for name in sorted(public_files - blog):
                   destination = root / name
                   destination.parent.mkdir(parents=True, exist_ok=True)
                   destination.write_bytes(bundle.read(name))
@@ -188,6 +188,10 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$FTP_USER" ] && [ -n "$LFTP_PASSWORD" ]
+          if [ -e okinawa-public/blog ] || [ -L okinawa-public/blog ]; then
+            echo "::error::Wave deployment must not contain a blog directory."
+            exit 1
+          fi
           media_command=""
           if [ -d okinawa-public/media ]; then
             media_command='mirror -R --parallel=1 "okinawa-public/media" "/okinawa/media"'
@@ -245,9 +249,6 @@ jobs:
           fi
           if [ -f okinawa-public/media/sunabe-guide-01.mp4 ]; then
             files+=("media/sunabe-guide-01.mp4" "media/sunabe-guide-02.mp4" "media/sunabe-guide-poster.jpg")
-          fi
-          if [ -f okinawa-public/blog/index.html ]; then
-            files+=("blog/index.html" "blog/2026-12-06/index.html")
           fi
           if [ -f okinawa-public/guides/sunabe/index.html ]; then
             files+=("guides/sunabe/index.html")

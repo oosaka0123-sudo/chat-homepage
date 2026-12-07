@@ -1,5 +1,6 @@
 """Release and preserve the Okinawa-only home-screen app overlay."""
 import argparse
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import ftplib
 import io
@@ -17,9 +18,18 @@ ROOT = "/okinawa"
 HERE = Path(__file__).resolve().parent
 SPOTS = "sunabe maeda zanpa toguchi suicide ikei aha tengan ishikawa kochan yona odo".split()
 HTML = ["index.html", "404.html", "about/index.html", "contact/index.html", "privacy/index.html"] + [f"spots/{s}/index.html" for s in SPOTS]
-NEW = ["os-app-manifest.json", "os-app-180.png", "os-app-192.png", "os-app-512.png", "os-favicon.svg", "app/index.html"]
+NEW = ["os-app-manifest.json", "os-app-180.png", "os-app-192.png", "os-app-512.png", "os-favicon.svg", "app/index.html",
+       "os-install.js", "sw.js", "offline.html"]
+# Exact bytes of the previous release (2026-12-03, "沖縄サーファーKS" naming) that this release may replace.
+LEGACY = {
+    "os-app-manifest.json": {"2e1ace56dadf829409204bc12da2b4d8497dac300c351d37e72e677983d251f8"},
+    "app/index.html": {"af2b168d0bb8b3fe6cb0c9e9bd9862b17aca37f02a3207c894c2bb2a2cab52f5"},
+}
 PROTECTED = ["robots.txt", "sitemap.xml", "app.js", "styles.css", "data/index.json"] + [f"data/{s}.json" for s in SPOTS]
-HEAD = b'<link rel="manifest" href="/os-app-manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/os-app-180.png"><link rel="icon" type="image/svg+xml" href="/os-favicon.svg">'
+OLD_HEAD = b'<link rel="manifest" href="/os-app-manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/os-app-180.png"><link rel="icon" type="image/svg+xml" href="/os-favicon.svg">'
+# Same bytes as okinawa-surfer-ks scripts/okinawa_web_app.php writes (v = first 12 hex of sha256(os-install.js)).
+INSTALL_VERSION = hashlib.sha256((HERE / "site" / "os-install.js").read_bytes()).hexdigest()[:12]
+HEAD = OLD_HEAD + '<meta name="apple-mobile-web-app-title" content="沖縄サーファーOS">'.encode() + b'<script defer src="/os-install.js?v=' + INSTALL_VERSION.encode() + b'"></script>'
 FOOT = '<a href="/app/">アプリとして追加</a>'.encode()
 FOOT_ANCHOR = b'</nav></footer>'
 STAGE = '.osapp-stage'
@@ -31,9 +41,15 @@ def need(value, note):
 def patch(path, html):
     need(path in HTML and html.count(b'</head>') == 1 and b'<html lang="ja">' in html, "Unexpected HTML: " + path)
     foot = path != "404.html"
-    if HEAD in html or FOOT in html:
+    if HEAD in html:
         need(html.count(HEAD) == 1 and html.count(FOOT) == int(foot), "Unexpected existing integration: " + path)
         return html
+    if OLD_HEAD in html or FOOT in html:
+        # Upgrade the previous release's tags in place; nothing else may change.
+        need(html.count(OLD_HEAD) == 1 and html.count(FOOT) == int(foot), "Unexpected existing integration: " + path)
+        out = html.replace(OLD_HEAD, HEAD, 1)
+        need(out.replace(HEAD, OLD_HEAD, 1) == html, "Non-additive HTML alteration")
+        return out
     need(not any(x in html for x in (b'rel="manifest"', b'rel="icon"', b'rel="shortcut icon"', b'rel="apple-touch-icon"')), "Unmanaged icons: " + path)
     need(html.count(FOOT_ANCHOR) == int(foot), "Footer anchor differs: " + path)
     if path in ("index.html", *HTML[5:]):
@@ -56,7 +72,16 @@ def payload():
         need(data.startswith(b"\x89PNG\r\n\x1a\n") and int.from_bytes(data[16:20],"big") == int.from_bytes(data[20:24],"big") == n, "Bad PNG")
     need(b'fill="#000"' in out["os-favicon.svg"] and b'<path' in out["os-favicon.svg"] and b'<script' not in out["os-favicon.svg"], "Invalid OS tab icon")
     need(HEAD in out["app/index.html"] and b'noindex,follow' in out["app/index.html"] and b'serviceWorker' not in out["app/index.html"], "Invalid help")
+    js = out["os-install.js"]
+    need(b"beforeinstallprompt" in js and b"register('/sw.js')" in js and b"DISMISS_DAYS = 14" in js and b"http" not in js, "Invalid install prompt")
+    sw = out["sw.js"]
+    need(b"mode !== 'navigate'" in sw and b"'/offline.html'" in sw and b"data/" not in sw and b"importScripts" not in sw, "Invalid service worker")
+    need(b'<meta name="robots" content="noindex">' in out["offline.html"] and b"<script" not in out["offline.html"], "Invalid offline page")
     return out
+
+def known(file, data, assets):
+    """Live bytes this release may find: absent, already this release, or the exact previous release."""
+    return data is None or data == assets[file] or hashlib.sha256(data).hexdigest() in LEGACY.get(file, ())
 
 def route(file):
     return file[:-len("index.html")] if file.endswith("index.html") else file
@@ -68,7 +93,9 @@ def web(file, missing=False):
         with urlopen(Request(dest + "?osapp=" + str(time.time_ns()),headers=headers),timeout=18) as res:
             need(res.status == 200 and res.geturl().split("?")[0] == dest, "Unexpected HTTP: " + file)
             ct = res.headers.get_content_type()
-            expected = {"os-app-manifest.json": {"application/manifest+json","application/json"}, "os-favicon.svg": {"image/svg+xml"}}.get(file)
+            expected = {"os-app-manifest.json": {"application/manifest+json","application/json"}, "os-favicon.svg": {"image/svg+xml"},
+                        "os-install.js": {"application/javascript","text/javascript","application/x-javascript"},
+                        "sw.js": {"application/javascript","text/javascript","application/x-javascript"}}.get(file)
             if file.endswith(".html"): expected = {"text/html"}
             if file.endswith(".png"): expected = {"image/png"}
             need(not expected or ct in expected, "Unexpected MIME " + ct + ": " + file)
@@ -145,6 +172,13 @@ def test_assets(expected):
         overlay(build,True)
         need(unrelated.read_bytes() == b'{"fixture":true}',"Overlay touched data")
         need(not (build / NEW[0]).exists(),"Overlay added files to verified archive")
+        # Pages carrying the previous release's tags are upgraded in place, idempotently.
+        for f,b in baseline.items():
+            old = b.replace(b'</head>', OLD_HEAD + b'</head>', 1)
+            if f != "404.html": old = old.replace(FOOT_ANCHOR, FOOT + FOOT_ANCHOR, 1)
+            up = patch(f, old)
+            need(up == patch(f, b) and patch(f, up) == up and up.replace(HEAD, OLD_HEAD, 1) == old, "Legacy upgrade test failed: " + f)
+        need(known("app/index.html", None, expected) and known("sw.js", expected["sw.js"], expected) and not known("sw.js", b"x", expected), "Known-asset test failed")
         try: patch("index.html",baseline["index.html"].replace(b'</head>',b'<link rel="icon" href="unmanaged"></head>'))
         except RuntimeError: pass
         else: raise RuntimeError("Unknown favicon wasn't rejected")
@@ -169,7 +203,7 @@ def publish(mode, assets):
             need(find(ftp,f) == data,"Public/FTP baseline differs: " + f)
         for f,data in old_assets.items():
             current = find(ftp,f) if f != "app/index.html" or app_dir else None
-            need(data == current and (data is None or data == assets[f]),"Unexpected existing asset: " + f)
+            need(data == current and known(f, data, assets),"Unexpected existing asset: " + f)
         if app_dir and old_assets["app/index.html"] is None:
             need(all(meta.get("type") in ("cdir", "pdir") for meta in room(ftp, ROOT + "/app").values()),
                  "Existing app folder is not empty")
@@ -234,8 +268,8 @@ if __name__ == "__main__":
         need(args.build is not None and args.build.resolve() == (Path.cwd() / "okinawa-public").resolve(),"Unexpected overlay target")
         current = web("os-app-manifest.json",True)
         if current is not None:
-            need(current == assets["os-app-manifest.json"],"Unexpected deployed Okinawa manifest; stop before replacing HTML")
-            need(batch(NEW) == assets,"Deployed Okinawa app assets differ; stop before replacing HTML")
+            need(known("os-app-manifest.json", current, assets),"Unexpected deployed Okinawa manifest; stop before replacing HTML")
+            need(all(known(f, data, assets) for f, data in batch(NEW).items()),"Deployed Okinawa app assets differ; stop before replacing HTML")
         overlay(args.build,current is not None)
         print("Okinawa forecast refresh: " + ("preserved verified app metadata" if current is not None else "app is not yet enabled"))
     else: publish(args.mode,assets)

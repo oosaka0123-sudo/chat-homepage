@@ -35,7 +35,9 @@ def require(test, reason):
 
 def page_ok(raw, rel):
     url = (ORIGIN + PATHS[rel]).encode()
-    return b'rel="canonical" href="' + url + b'"' in raw and b'noindex' in raw
+    robot = re.findall(rb'<meta name="robots" content="([^"]+)">', raw)
+    acceptable = (b"noindex,nofollow",) if rel == BLOG else (b"index,follow", b"noindex,nofollow")
+    return raw.count(b'rel="canonical" href="' + url + b'"') == 1 and len(robot) == 1 and robot[0] in acceptable
 
 
 def patch(raw):
@@ -200,10 +202,10 @@ def execute(ftp, get, blog, publish, backup):
 
 
 def test(blog):
-    original = (b'<link rel="canonical" href="https://kyushu.rss7.net/spots/kizakihama/">noindex'
+    original = (b'<link rel="canonical" href="https://kyushu.rss7.net/spots/kizakihama/"><meta name="robots" content="index,follow">'
                 b'<section id="articles">' + OLD + b'</section><svg data-chart></svg>')
     assert patch(original) == original.replace(OLD, NEW)
-    for invalid in [original + OLD, original.replace(b'articles', b'other'), original.replace(b'noindex', b'')]:
+    for invalid in [original + OLD, original.replace(b'articles', b'other'), original.replace(b'index,follow', b'unknown')]:
         try:
             patch(invalid)
         except RuntimeError:

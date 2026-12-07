@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="canonical" href="https://kyushu.rss7.net/blog/"><title>九州サーファーの予報ブログ｜九州サーファーKS</title><meta name="description" content="木崎浜・青島・芥屋など九州13地点の今日・明日の波と風。朝9時の沖合モデルをもとにした予報記事。"><link rel="stylesheet" href="/assets/base.css"><link rel="stylesheet" href="/assets/kyushu.css"><style>.ks-blog{max-width:48rem;margin:1.5rem auto;padding:0 1rem;box-sizing:border-box;color:#ecf5f8}.ks-blog .article-panel{background:#102f40;border:1px solid #376078;border-radius:.75rem;padding:clamp(1rem,4vw,1.5rem);margin:1rem 0}.ks-blog a{color:#b5e7ff}.ks-blog select{max-width:100%;min-height:44px;color:#fff;background:#163648;padding:.35rem}.ks-blog p{line-height:1.75}.ks-blog time{color:#d2ecf6;font-size:.875rem}body{background:#082331}</style></head>
+<body><header class="site-header"><a class="brand" href="/"><img src="/assets/ks-logo-20261202.png" width="54" height="36" alt="KS"><span class="brand-copy">KYUSHU SURFER</span></a></header>
+<main class="ks-blog"><h1>九州サーファー 予報ブログ</h1><p>九州13地点から選んで、今日・明日の朝9時の波と風をチェック。</p><label for="spot-picker">ポイント </label><select id="spot-picker"><option value="kizakihama">木崎浜</option><option value="okuragahama">お倉ヶ浜</option><option value="keya">芥屋</option><option value="aoshima">青島</option><option value="eguchihama">江口浜</option><option value="koigaura">恋ヶ浦</option><option value="kanegahama">金ヶ浜</option><option value="hitotsuba">一ツ葉</option><option value="hatsu">波津漁港</option><option value="ikuragahama">伊倉ヶ浜</option><option value="mitoma">三苫</option><option value="tategami">立神</option><option value="umegahama">梅ヶ浜</option></select><section class="article-panel" id="forecast-blog-results" aria-live="polite"><p>最新の予報を確認しています。</p></section><p>ここでの波高は沖合モデルの予想で、浜で割れる波の実測やランキングではありません。入水前に現地の海況と最新の注意報を確認してください。</p><p><a id="point-link" href="/spots/kizakihama/">このポイントのグラフを見る →</a></p><noscript><p>予報記事を表示するには JavaScript が必要です。</p></noscript></main><footer class="site-footer"><a href="/">九州の波情報トップに戻る</a></footer>
+<script>function dateJst(ms) { return new Date(ms + 9*3_600_000).toISOString().slice(0,10); }
+function articleRows(spot, payload, now) {
+  const days = [dateJst(now), dateJst(now + dayMs)];
+  const stamp = typeof payload?.retrieved === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|\+09:00)$/.test(payload.retrieved) ? Date.parse(payload.retrieved) : NaN;
+  if (payload?.id !== spot || !Number.isFinite(stamp) || now - stamp >= 6*3_600_000 || stamp - now > 5*60_000 ||
+      ![days[0],dateJst(now-dayMs)].includes(dateJst(stamp))) return null;
+  const marine = payload.marine?.hourly, weather = payload.weather?.hourly;
+  if (!Array.isArray(marine?.time) || !Array.isArray(weather?.time)) return null;
+  const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
+  return {stamp, days: days.map(date => {
+    const key = date+'T09:00';
+    const mi = marine.time.indexOf(key), wi = weather.time.indexOf(key);
+    if (mi < 0 || wi < 0 || marine.time.lastIndexOf(key)!==mi || weather.time.lastIndexOf(key)!==wi) return {date};
+    const wave = marine.wave_height?.[mi], period = marine.wave_period?.[mi];
+    const wind = weather.wind_speed_10m?.[wi], bearings = weather.wind_direction_10m?.[wi];
+    if (!valid(wave,0,30) || !valid(period,0.1,60) || !valid(wind,0,100) || !valid(bearings,0,360)) return {date};
+    const windLabel = ['北','北東','東','南東','南','南西','西','北西'][Math.round(bearings/45)%8];
+    const focus = period < 7 ? '周期は短め。沖の高さだけで判断せず、浜では波がまとまって入るか、セットを何本か見ておきたいところです。' :
+      '周期にも目を向けたい朝です。沖の波と浜の割れ方は同じではないので、岸からセットの間隔や、どこで割れるかを見比べてください。';
+    return {date, text: `朝9時の沖合モデルでは、波高は${wave.toFixed(2)}m、周期は${period.toFixed(1)}秒。海岸近くの風は${windLabel}、${wind.toFixed(1)}m/sの予想です。${focus}`};
+  })};
+}
+const dayMs = 86400000;
+(function browserMain(spots) {
+  const items = new Map(spots.map(s=>[s.id,s]));
+  const field = document.querySelector('#spot-picker'), body = document.querySelector('#forecast-blog-results');
+  const point = document.querySelector('#point-link');
+  let current;
+  const start = new URLSearchParams(location.search).get('spot');
+  field.value = items.has(start) ? start : 'kizakihama';
+  const print = (tag,text) => {
+    const element=document.createElement(tag); element.textContent=text; body.append(element); return element;
+  };
+  const stampFormat=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  async function show() {
+    current?.abort();
+    const request=new AbortController(); current=request;
+    const spot=items.get(field.value);
+    if(!spot) return;
+    point.href='/spots/'+spot.slug+'/';
+    body.replaceChildren(); print('p','最新の予報を確認しています。');
+    const timer=setTimeout(()=>request.abort(),8000);
+    try{
+      const data=await fetch('/data/'+spot.id+'.json',{cache:'no-store',signal:request.signal});
+      if(!data.ok) throw Error('HTTP');
+      const rows=articleRows(spot.id,await data.json(),Date.now());
+      if(current!==request) return;
+      body.replaceChildren(); print('h2',spot.name+'の波予想');
+      if(!rows) { print('p','鮮度を確認できないため、予報記事は保留しています。'); return; }
+      const stamp=print('time','予報取得：'+stampFormat.format(rows.stamp)+' JST');
+      stamp.dateTime=new Date(rows.stamp).toISOString();
+      rows.days.forEach((row,i)=>{
+        print('h3',(i?'明日':'今日')+' '+row.date.replaceAll('-','/'));
+        print('p',row.text||'朝9時の波・風が揃わないため、この日の予報記事は保留しています。');
+      });
+    }catch { if(current===request){body.replaceChildren(); print('p','予報データを取得できませんでした。少し時間を空けて、もう一度お試しください。');} }
+    finally { clearTimeout(timer); }
+  }
+  field.addEventListener('change',show);
+  show();
+})([{"id":"kizakihama","slug":"kizakihama","name":"木崎浜"},{"id":"okuragahama","slug":"okuragahama","name":"お倉ヶ浜"},{"id":"keya","slug":"keya","name":"芥屋"},{"id":"aoshima","slug":"aoshima","name":"青島"},{"id":"eguchihama","slug":"eguchihama","name":"江口浜"},{"id":"koigaura","slug":"koigaura","name":"恋ヶ浦"},{"id":"kanegahama","slug":"kanegahama","name":"金ヶ浜"},{"id":"hitotsuba","slug":"hitotsuba","name":"一ツ葉"},{"id":"hatsu","slug":"hatsu","name":"波津漁港"},{"id":"ikuragahama","slug":"ikuragahama","name":"伊倉ヶ浜"},{"id":"mitoma","slug":"mitoma","name":"三苫"},{"id":"tategami","slug":"tategami","name":"立神"},{"id":"umegahama","slug":"umegahama","name":"梅ヶ浜"}]);</script></body></html>

@@ -1,0 +1,101 @@
+name: Kanto Maruki access map guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful Kanto main Pages run ID
+        required: true
+        type: string
+      source_sha:
+        description: Reviewed Kanto main commit
+        required: true
+        type: string
+      publish:
+        description: Permit two-file publication (default rehearsal)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact scoped access correction
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0, '.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          spot='spots/kamogawa-maruki/index.html'
+          guide='guides/kamogawa-maruki/index.html'
+          g.FILES=(spot,guide)
+          g.GUIDES=(guide,)
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          sha=os.environ['SOURCE_SHA']
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          new=g.source_for(os.environ['SOURCE_RUN'],sha,True)
+          # Pin prior verified main artifact for exact old section comparison.
+          prior=g.source_for('47752025329','2074e7798bc212c94c86b84e20693cb92b555e2e',False,historical=True)
+          with g.Store() as store:
+              before=g.snapshot(store)
+          g.need(all(before.values()),'Both existing pages required')
+          def section(raw,id):
+              pat=rb'<section\b[^>]*\bid="'+id.encode()+rb'"[^>]*>.*?</section>'
+              matches=re.findall(pat,raw,re.S)
+              g.need(len(matches)==1,'Expected one section '+id)
+              return matches[0]
+          def replace_section(live,old,new,id):
+              x,y,z=section(live,id),section(old,id),section(new,id)
+              if x==z:
+                  return live
+              g.need(x==y,'Live section differs from prior reviewed source: '+id)
+              g.need(live.count(x)==1,'Ambiguous section '+id)
+              return live.replace(x,z,1)
+          sid='kamogawa_maruki-access-map'
+          correct=section(new[spot],sid)
+          g.need(b'35.121203%2C140.131652' in correct and b'994-20' in correct and '県営坂下海岸駐車場'.encode() in correct,'Incorrect reviewed access map')
+          # All unchanged sections, current forecast and headers are retained.
+          stage={spot:replace_section(before[spot],prior[spot],new[spot],sid),guide:before[guide]}
+          for id in ('access','parking','faq','sources'):
+              stage[guide]=replace_section(stage[guide],prior[guide],new[guide],id)
+          g.need(b'994-20' in stage[guide] and b'kamogawa-sakaori' in stage[guide] and b'35.12166%2C140.13577' not in section(stage[spot],sid),'Corrected destination absent')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'maruki-release',before,stage)
+          print('PASS: two Maruki pages only; access, parking, FAQ and sources; forecast and other HTML preserved')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes')
+              sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: two Maruki pages publicly verified')
+          PY
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maruki-access-backup
+          path: |
+            ${{ runner.temp }}/maruki-release/backup/
+            ${{ runner.temp }}/maruki-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

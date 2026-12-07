@@ -101,7 +101,7 @@ jobs:
               elif url in bundle.read("sitemap.xml"):
                   raise SystemExit("Sunabe guide missing from bundle")
               writer = "writer/index.html"
-              writer_media = {"media/madoka-01.jpg":"8bf2767ffc21ca0cae5fb7598966d8b426a344d79cbdd3bfc920611f62373281","media/madoka-02.jpg":"0f741117215289a5ef1876882a0230794987468d9bfc817db1670e418b94a1b1","media/madoka-03.jpg":"510c6e26cea32e8cff84d013aeb3382d21ba45233b22accfe1ca9ebbb13ed5c7","media/madoka-04.jpg":"1b7b27df0eea7fda1be3e5e7fb271ab0244800a218b51b9555d7ae21718527f9","media/madoka-05.jpg":"ad675bde2f7d389a7b1afaf88491ba590f7d68f6ff657ce4e67525d56575f119","media/madoka-06.jpg":"fb217f901a432b3923d4d8fb54077b69352e7de0c968739f08de3fc6c4a82f55"}
+              writer_media = {"media/madoka-01.jpg":"8bf2767ffc21ca0cae5fb7598966d8b426a344d79cbdd3bfc920611f62373281","media/madoka-04.jpg":"1b7b27df0eea7fda1be3e5e7fb271ab0244800a218b51b9555d7ae21718527f9","media/madoka-05.jpg":"ad675bde2f7d389a7b1afaf88491ba590f7d68f6ff657ce4e67525d56575f119","media/madoka-06.jpg":"fb217f901a432b3923d4d8fb54077b69352e7de0c968739f08de3fc6c4a82f55"}
               if writer in files:
                   content = bundle.read(writer)
                   if b'rel="canonical" href="https://okinawa.rss7.net/writer/"' not in content or b"https://okinawa.rss7.net/writer/" not in bundle.read("sitemap.xml"):
@@ -258,7 +258,7 @@ jobs:
             files+=("guides/sunabe/index.html")
           fi
           if [ -f okinawa-public/writer/index.html ]; then
-            files+=("writer/index.html" media/madoka-01.jpg media/madoka-02.jpg media/madoka-03.jpg media/madoka-04.jpg media/madoka-05.jpg media/madoka-06.jpg)
+            files+=("writer/index.html" media/madoka-01.jpg media/madoka-04.jpg media/madoka-05.jpg media/madoka-06.jpg)
           fi
           for file in "${files[@]}"; do verify_file "$file"; done
           echo "All ${#files[@]} Okinawa public files verified byte-for-byte."

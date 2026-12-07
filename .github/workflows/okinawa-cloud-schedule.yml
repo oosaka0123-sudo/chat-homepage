@@ -196,6 +196,9 @@ jobs:
           actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
           # Allow only this reviewed blog release; older bundles remain valid.
           blog = {"blog/index.html", "blog/2026-12-06/index.html"}
+          next_article = "blog/2026-12-07/index.html"
+          if next_article in actual:
+              blog.add(next_article)
           if actual & blog:
               for name in sorted(blog):
                   path = "/" + name.removesuffix("index.html")

@@ -77,6 +77,12 @@ jobs:
                       if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
                           raise SystemExit(f"Unapproved Sunabe hero media: {name}")
                   public_files |= set(sunabe_media)
+              maeda_media = {"media/maeda-hero-01.mp4":"d75a031f9d7219374d377339837e6efb521410fd5679a6d287ee8dca732b4d8a","media/maeda-hero-02.mp4":"0b9471f1258dc3d561e6e5dd4075108ccf2674f9d7410698ff3f7e35d7681f99","media/maeda-hero-poster.jpg":"8a9ce3fe7fb5887fd03cfee0d5dc4649fa16eb987b9de0aed16715fdf7ca0929"}
+              if b'ks-fo-maeda' in bundle.read("spots/maeda/index.html"):
+                  for name, digest in maeda_media.items():
+                      if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
+                          raise SystemExit(f"Unapproved Maeda hero media: {name}")
+                  public_files |= set(maeda_media)
               guide_media = {"media/sunabe-guide-01.mp4":"e13e6d27e854a9d7df988619f5f43213e9c7952a9613fbbd37f7730bae0fb9a1","media/sunabe-guide-02.mp4":"ff2007156ea9b7d268d59e01a992c58307f527e87370f37f0f1479052885112b","media/sunabe-guide-poster.jpg":"58a18860643b8b60b35dc7a364ad93a990edba78c4b4f6d6ce3130d303340478"}
               if "guides/sunabe/index.html" in files and b'data-guide-toggle' in bundle.read("guides/sunabe/index.html"):
                   for name, digest in guide_media.items():
@@ -247,6 +253,9 @@ jobs:
           fi
           if [ -f okinawa-public/media/sunabe-hero-03.mp4 ]; then
             files+=("media/sunabe-hero-03.mp4")
+          fi
+          if [ -f okinawa-public/media/maeda-hero-01.mp4 ]; then
+            files+=("media/maeda-hero-01.mp4" "media/maeda-hero-02.mp4" "media/maeda-hero-poster.jpg")
           fi
           if [ -f okinawa-public/media/sunabe-guide-01.mp4 ]; then
             files+=("media/sunabe-guide-01.mp4" "media/sunabe-guide-02.mp4" "media/sunabe-guide-poster.jpg")

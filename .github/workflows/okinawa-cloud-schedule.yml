@@ -169,7 +169,9 @@ jobs:
           set -e
           php scripts/normalize_open_meteo.php
           php scripts/build_public_forecast.php
-          php scripts/build_pages_site.php
+          # The existing release bridge preserves the separately deployed app overlay.
+          # Use the source builder's plain-site option to keep its file allowlist exact.
+          php scripts/build_pages_site.php --no-app=1
           for f in scripts/*.php tests/*.php; do php -l "$f"; done
           php tests/tide_jma_smoke.php
           node tests/okinawa_pages_smoke.cjs build/pages

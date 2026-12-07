@@ -1,0 +1,104 @@
+name: Kanto Windy map order guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      publish:
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Move only existing access map blocks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,re,sys
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          g.FILES=g.SPOTS
+          g.GUIDES=()
+          sha=os.environ['SOURCE_SHA']
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(os.environ['SOURCE_RUN'],sha,True)
+          with g.Store() as store:
+              before=g.snapshot(store)
+          def ranges(raw,slug):
+              ident=slug.replace('-','_').encode()
+              def block(kind,suffix):
+                  pat=rb'<!-- ([A-Z_]+_'+kind+rb')_START -->\s*<section\b[^>]*\bid="'+ident+suffix+rb'"[^>]*>.*?<!-- \1_END -->'
+                  matches=list(re.finditer(pat,raw,re.S))
+                  g.need(len(matches)==1,'Expected single block: '+slug+' '+kind.decode())
+                  return matches[0]
+              return block(b'WINDY',b'-windy'),block(b'GOOGLE_MAP',b'-access-map')
+          def ordered(raw,slug):
+              w,a=ranges(raw,slug)
+              info=raw.index(b'aria-labelledby="spot-info-title"')
+              wide=raw.index(b'aria-labelledby="wide-wave-title"')
+              return w.end()<=a.start()<a.end()<info<wide and not raw[w.end():a.start()].strip()
+          stage={}
+          for slug,rel in zip(g.SLUGS,g.FILES):
+              raw=before[rel]
+              g.need(ordered(source[rel],slug),'Reviewed source order incorrect: '+slug)
+              w,a=ranges(raw,slug)
+              if ordered(raw,slug):
+                  stage[rel]=raw
+                  continue
+              info=raw.index(b'aria-labelledby="spot-info-title"')
+              wide=raw.index(b'aria-labelledby="wide-wave-title"')
+              g.need(w.end()<info<wide<a.start(),'Unexpected live order: '+slug)
+              # Move the exact existing map bytes, leaving every other byte in order.
+              chunk=raw[a.start():a.end()]
+              rest=raw[:a.start()]+raw[a.end():]
+              patched=rest[:w.end()]+b'\n    '+chunk+rest[w.end():]
+              g.need(ordered(patched,slug),'New order invalid: '+slug)
+              g.need(patched[:w.end()]+patched[w.end()+5+len(chunk):]==rest,'Unrelated bytes changed')
+              stage[rel]=patched
+          g.record(Path(os.environ['RUNNER_TEMP'])/'windy-map-release',before,stage)
+          print('PASS: nine live map blocks reordered only, no changes to coordinates or content')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes')
+              sys.exit(0)
+          g.transaction(g.Store,g.public,before,stage,gate)
+          print('PASS: nine public pages verified')
+          PY
+      - name: Save backup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windy-map-order-backup
+          path: |
+            ${{ runner.temp }}/windy-map-release/backup/
+            ${{ runner.temp }}/windy-map-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

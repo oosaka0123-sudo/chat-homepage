@@ -1,0 +1,83 @@
+name: Kanto regional LINE guarded one-off release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Enable the seven-file publish after approving and reviewing the dry run
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate seven exact LINE fragments and optionally publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, '.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+
+          slugs = ('katakai', 'ichinomiya', 'taito', 'onjuku', 'kamogawa-maruki', 'kugenuma', 'yuigahama')
+          g.FILES = tuple(f'spots/{slug}/index.html' for slug in slugs)
+          g.GUIDES = ()
+          g.ASSETS = ()
+          sha = '9cbe605dd93d109e069b8f316d6729d387e94e57'
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD, 'Existing credentials unavailable')
+
+          def gate():
+              g.need(m.api('commits/main')['sha'] == sha, 'Source main changed; revalidate the candidate')
+          gate()
+          source = g.source_for('48053608125', sha, True)
+          with g.Store() as store:
+              before = g.snapshot(store)
+          stage = {}
+          anchor = b'<section class="forecast-section" aria-labelledby="forecast-title">'
+          with tempfile.TemporaryDirectory() as tmp:
+              tmp = Path(tmp)
+              for slug, rel in zip(slugs, g.FILES):
+                  live_path, src_path, out_path = (tmp / (slug + suffix) for suffix in ('.live', '.source', '.out'))
+                  live_path.write_bytes(before[rel])
+                  src_path.write_bytes(source[rel])
+                  subprocess.run(['node', '.github/scripts/kanto_line_candidate.mjs', slug, live_path, src_path, out_path], check=True)
+                  candidate = out_path.read_bytes()
+                  old = before[rel]
+                  at = old.index(anchor)
+                  added = len(candidate) - len(old)
+                  g.need(added >= 0 and candidate[:at] + candidate[at+added:] == old, 'Unrelated bytes changed: ' + slug)
+                  stage[rel] = candidate
+          g.record(Path(os.environ['RUNNER_TEMP']) / 'kanto-line-release', before, stage)
+          if os.environ['PUBLISH'] != 'true':
+              print('DRY RUN: seven approved paths checked, zero writes')
+              sys.exit(0)
+          g.transaction(g.Store, g.public, before, stage, gate)
+          print('PASS: exact public and FTPS verification of seven Kanto regional LINE routes')
+          PY
+      - name: Retain exact originals and hash manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-line-release-backup
+          path: |
+            ${{ runner.temp }}/kanto-line-release/backup/
+            ${{ runner.temp }}/kanto-line-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

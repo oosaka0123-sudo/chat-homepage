@@ -1,0 +1,88 @@
+name: Okinawa blog only manual release
+on:
+  pull_request:
+    paths:
+      - 'ops/okinawa-blog-release/**'
+      - '.github/workflows/okinawa-blog-only-release.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        description: Exact reviewed main commit
+        type: string
+        required: true
+      article_date:
+        description: Current JST date of the approved weather article
+        type: string
+        required: true
+      bundle_blob:
+        description: Git blob SHA of the approved exact three-file ZIP
+        type: string
+        required: true
+      bundle_sha256:
+        description: SHA256 of the approved exact three-file ZIP
+        type: string
+        required: true
+      baseline_sha256:
+        description: Baseline hash printed in preflight (publish only)
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('okinawa-blog-test-{0}', github.event.pull_request.number) || 'deploy-okinawa-only' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -E ops/okinawa-blog-release/test_release.py
+      - name: Check scope and fetch approved ZIP
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          BLOB: ${{ inputs.bundle_blob }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+          BASELINE: ${{ inputs.baseline_sha256 }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          [[ "$BLOB" =~ ^[a-f0-9]{40}$ && "$BUNDLE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          # Require the reversible wave/blog exclusion to be live in this commit first.
+          grep -Fq 'public_files - blog' .github/workflows/okinawa-only-publish.yml
+          grep -Fq 'Wave deployment must not contain a blog directory.' .github/workflows/okinawa-only-publish.yml
+          case "$MODE" in
+            preflight) ;;
+            publish) [[ "$BASELINE" =~ ^[a-f0-9]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$BLOB" --jq .content | base64 --decode > "$RUNNER_TEMP/os-blog.zip"
+      - name: Preflight or publish only the approved Okinawa blog
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+          ARTICLE_DATE: ${{ inputs.article_date }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+          BASELINE: ${{ inputs.baseline_sha256 }}
+        run: python3 -E ops/okinawa-blog-release/release.py "$MODE" "$ARTICLE_DATE" "$RUNNER_TEMP/os-blog.zip" "$BASELINE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: okinawa-blog-originals-${{ github.run_id }}
+          path: ${{ runner.temp }}/okinawa-blog-backup/
+          if-no-files-found: ignore
+          retention-days: 7

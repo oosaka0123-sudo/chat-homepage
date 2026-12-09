@@ -1,0 +1,114 @@
+name: Kanto Maruki forecast-only guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact Kanto main commit SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main workflow run ID
+        required: true
+        type: string
+      publish:
+        description: Allow the four-path production release (false is read-only)
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and release only Maruki forecast overlay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys, hashlib
+          from pathlib import Path
+          sys.path.insert(0,'.github/scripts')
+          import kanto_guide_release as g
+          import kanto_model_sync as m
+          sha=os.environ['SOURCE_SHA']
+          run=os.environ['SOURCE_RUN']
+          assets=('media/kamogawa_maruki-hero-muted.mp4','media/kamogawa_maruki-hero-02.mp4','media/kamogawa_maruki-hero-poster.jpg')
+          spot='spots/kamogawa-maruki/index.html'
+          guide='guides/kamogawa-maruki/index.html'
+          g.FILES=assets+(spot,)
+          g.GUIDES=assets
+          g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD,'Existing credentials unavailable')
+          def gate():
+              g.need(m.api('commits/main')['sha']==sha,'Source main moved')
+          gate()
+          source=g.source_for(run,sha,True)
+          stage={rel:source[rel] for rel in assets}
+          for rel,digest in zip(assets,('279f7d6e844bbd79aa7889135713851667fecb14','6e3029e2c155e507e6e873da2d557245dbf2fe1a','1b7d09821c09889bbb04a6a7e7b8ad3b4c5c0b11')):
+              g.need(hashlib.sha1(b'blob '+str(len(stage[rel])).encode()+b'\0'+stage[rel]).hexdigest()==digest,'Media hash mismatch: '+rel)
+          def read_guide():
+              from urllib.request import Request,urlopen
+              import time
+              url=g.BASE+guide.removesuffix('index.html')+'?ks_verify='+str(time.time_ns())
+              with urlopen(Request(url,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'}),timeout=30) as response:
+                  raw=response.read()
+              g.need(b'kamogawa_maruki-hero-muted.mp4' not in raw and b'kamogawa_maruki-guide-hero-muted.mp4' in raw,'Unexpected guide')
+              return raw
+          guide_before=read_guide()
+          with g.Store() as store:
+              g.need(store.directory('media') is not None,'Existing media directory required')
+              before=g.snapshot(store)
+          for rel in assets:
+              g.need(before[rel] in (None,stage[rel]),'Unexpected existing media: '+rel)
+          old=before[spot]
+          g.need(b'<link rel="canonical" href="https://kanto.rss7.net/spots/kamogawa-maruki/">' in old,'Wrong live spot')
+          start=b'<section class="kugenuma-video-hero"'
+          end=b'<div class="kugenuma-video-hero__advice">'
+          def cut(raw):
+              g.need(raw.count(start)==1 and raw.count(end)==1,'Unexpected markup anchors')
+              a=raw.index(start);b=raw.index(end,a)
+              return a,b,raw[a:b]
+          a,b,opening=cut(old)
+          _,_,new=cut(source[spot])
+          g.need(b'data-src="../../media/kamogawa_maruki-hero-muted.mp4"' in new and b'queueVideo' in new and b'video.playbackRate=0.5' in new and b'class="kamogawa_maruki-opening"' in new and b'var marukiClips=' in new and b'kamogawa_maruki-hero-02.mp4' in new and b'addEventListener("ended"' in new,'Invalid new overlay')
+          if opening!=new:
+              g.need(b'<video' not in opening,'Unexpected existing video')
+          stage[spot]=old[:a]+new+old[b:]
+          c,d,_=cut(stage[spot])
+          g.need(old[:a]==stage[spot][:c] and old[b:]==stage[spot][d:],'Non-opening bytes changed')
+          g.record(Path(os.environ['RUNNER_TEMP'])/'kamogawa-maruki-release',before,stage)
+          g.need(read_guide()==guide_before,'Guide changed during preparation')
+          print('PASS: four paths only; guide not written; forecast body unchanged; verified media; no forecast API call')
+          if os.environ['PUBLISH']!='true':
+              print('DRY RUN: zero writes');sys.exit(0)
+          def guarded_gate():
+              gate()
+              g.need(read_guide()==guide_before,'Guide changed during release')
+          g.transaction(g.Store,g.public,before,stage,guarded_gate)
+          print('PASS: four-path release and unchanged guide verified')
+          PY
+      - name: Save backup and release manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamogawa-maruki-public-backup
+          path: |
+            ${{ runner.temp }}/kamogawa-maruki-release/backup/
+            ${{ runner.temp }}/kamogawa-maruki-release/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

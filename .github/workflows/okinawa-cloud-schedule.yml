@@ -226,6 +226,32 @@ jobs:
                   if not page.is_file() or ('rel="canonical" href="https://okinawa.rss7.net' + path + '"').encode() not in page.read_bytes():
                       raise SystemExit(f"Missing or invalid Okinawa blog page: {name}")
               expected |= blog
+          # Keep separately published issues out of wave bundles. Preserve the
+          # legacy pair and root sitemap entries for compatibility.
+          from datetime import date
+          import re
+          editorial = set()
+          sitemap = root / "sitemap.xml"
+          sitemap_body = sitemap.read_bytes()
+          for name in sorted(actual - blog):
+              match = re.fullmatch(r"blog/(\d{4}-\d{2}-\d{2})/index\.html", name)
+              if not match:
+                  continue
+              day = match.group(1)
+              if date.fromisoformat(day).isoformat() != day:
+                  raise SystemExit("Invalid Okinawa editorial date")
+              page = root / name
+              url = f"https://okinawa.rss7.net/blog/{day}/".encode()
+              if page.is_symlink() or (b'rel="canonical" href="' + url + b'"') not in page.read_bytes():
+                  raise SystemExit("Invalid Okinawa editorial page")
+              line = b"  <url><loc>" + url + b"</loc></url>\n"
+              if sitemap.is_symlink() or sitemap_body.count(line) != 1:
+                  raise SystemExit("Unexpected editorial link in wave sitemap")
+              sitemap_body = sitemap_body.replace(line, b"", 1)
+              editorial.add(name)
+          actual -= editorial
+          if editorial:
+              sitemap.write_bytes(sitemap_body)
           # Reviewed optional Sunabe-only guide; older rollback bundles remain valid.
           guide = "guides/sunabe/index.html"
           url = b"https://okinawa.rss7.net/guides/sunabe/"

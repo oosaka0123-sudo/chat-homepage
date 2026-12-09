@@ -1,0 +1,82 @@
+# One-off guarded release of the approved Tohoku PR #77. No other files are written.
+name: Tohoku Sendai guide only release
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/tohoku-sendai-guide-only-20261209.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && 'tohoku-sendai-guide-test' || 'tohoku-domain-bootstrap' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event_name == 'pull_request' || (github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main' && github.actor == 'oosaka0123-sudo')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing deployment rollback and scope tests
+        run: python3 -E ops/tohoku-cms-daily/deploy.py test
+      - name: Check out approved Tohoku source
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/tohoku-surfer-ks
+          ref: 85298613a10441b6699d81467837069c7ddd450d
+          fetch-depth: 0
+          path: tohoku-src
+          ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Build approved source
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          test "$(git -C tohoku-src rev-parse HEAD)" = 85298613a10441b6699d81467837069c7ddd450d
+          git -C tohoku-src merge-base --is-ancestor HEAD origin/main
+          python3 tohoku-src/tests/site_build_check.py
+          python3 tohoku-src/scripts/build_site.py --output "$RUNNER_TEMP/site"
+      - name: Publish and verify precisely two approved HTML files
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CONFIRM_TOHOKU: tohoku.rss7.net
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 -E - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, 'ops/tohoku-cms-daily')
+          import deploy
+          expected = {
+              'guides/index.html': '19ba12aa257dad8fb7be2db0a47da40176de6508b36ba25c60ecdfd1548e504c',
+              'guides/sendai-shinko/index.html': '1e8550113fd2ad76aea9f6f6922437b689eaecf47ceafd9e81b48652ff123b78',
+          }
+          # Filter BEFORE opening FTPS; even the full delivery helper sees only these two paths.
+          site = pathlib.Path(os.environ['RUNNER_TEMP']) / 'site'
+          files = {rel: (site / rel).read_bytes() for rel in expected}
+          deploy.require({rel: deploy.sha(data) for rel, data in files.items()} == expected,
+                         'approved preflight hashes do not match')
+          server = deploy.Server.connect()
+          try:
+              for rel in files:
+                  deploy.require(server.read(rel) is not None, 'existing production file required: ' + rel)
+              log = deploy.deliver(files, server, 'publish', 'full',
+                                   expect_digest=deploy.site_digest(files))
+              for rel, data in files.items():
+                  deploy.check_public(rel, data)
+              print(json.dumps(log, indent=2))
+              (pathlib.Path(os.environ['RUNNER_TEMP']) / 'sendai-guide-release.json').write_text(json.dumps(log, indent=2))
+          finally:
+              server.close()
+          PY
+      - name: Save release evidence
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sendai-guide-release
+          path: ${{ runner.temp }}/sendai-guide-release.json
+          if-no-files-found: ignore

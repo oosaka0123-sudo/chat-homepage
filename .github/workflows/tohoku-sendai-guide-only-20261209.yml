@@ -1,4 +1,4 @@
-# One-off guarded release of the approved Tohoku PR #78. No other files are written.
+# One-off guarded release of the approved Tohoku PR #79. No other files are written.
 name: Tohoku Sendai guide only release
 on:
   pull_request:
@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: oosaka0123-sudo/tohoku-surfer-ks
-          ref: 32218cc56a1c21941dd2cbb2853a5ec52058eace
+          ref: 020e56fdd447749c99073ff816b9479a30f80951
           fetch-depth: 0
           path: tohoku-src
           ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
@@ -35,7 +35,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          test "$(git -C tohoku-src rev-parse HEAD)" = 32218cc56a1c21941dd2cbb2853a5ec52058eace
+          test "$(git -C tohoku-src rev-parse HEAD)" = 020e56fdd447749c99073ff816b9479a30f80951
           git -C tohoku-src merge-base --is-ancestor HEAD origin/main
           python3 tohoku-src/tests/site_build_check.py
           python3 tohoku-src/scripts/build_site.py --output "$RUNNER_TEMP/site"
@@ -52,7 +52,7 @@ jobs:
           sys.path.insert(0, 'ops/tohoku-cms-daily')
           import deploy
           expected = {
-              'guides/sendai-shinko/index.html': 'f818cfa0ae51e1bc78b5a59ef5bb2f12311b88e747bde6cb5008aacaf69af28b',
+              'guides/sendai-shinko/index.html': '59baa2bc131199472bc6d5f33af6aad59762c2e3b5ce30607825c7ab24f27ecd',
           }
           # Filter BEFORE opening FTPS; even the full delivery helper sees only this one path.
           site = pathlib.Path(os.environ['RUNNER_TEMP']) / 'site'
@@ -63,7 +63,7 @@ jobs:
           try:
               for rel in files:
                   current = server.read(rel)
-                  deploy.require(current is not None and deploy.sha(current) in ('1e8550113fd2ad76aea9f6f6922437b689eaecf47ceafd9e81b48652ff123b78', expected[rel]),
+                  deploy.require(current is not None and deploy.sha(current) in ('f818cfa0ae51e1bc78b5a59ef5bb2f12311b88e747bde6cb5008aacaf69af28b', expected[rel]),
                                  'unexpected production version; refusing overwrite: ' + rel)
               log = deploy.deliver(files, server, 'publish', 'full',
                                    expect_digest=deploy.site_digest(files))

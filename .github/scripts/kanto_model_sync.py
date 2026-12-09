@@ -67,14 +67,14 @@ def selected_build():
             return r
     return None
 
-def wait_for_build(select=selected_build, pause=time.sleep, attempts=5, delay=45):
+def wait_for_build(select=selected_build, pause=time.sleep, attempts=5, delay=45, warn=print):
     """Bounded retries for build/publisher scheduling races; never report a skipped publish as success."""
     for attempt in range(attempts):
         result = select()
         if result is not None:
             return result
         if attempt + 1 < attempts:
-            print(f'::warning::No current verified Pages build (attempt {attempt + 1}/{attempts}); retrying', flush=True)
+            warn(f'::warning::No current verified Pages build (attempt {attempt + 1}/{attempts}); retrying', flush=True)
             pause(delay)
     raise RuntimeError('No successful current-main Pages build after retries; prior production preserved')
 
@@ -98,15 +98,24 @@ def extract_member(archive,rel):
     if len(matches)!=1: raise RuntimeError('Missing or duplicate Pages artifact member: '+rel)
     return archive.extractfile(matches[0]).read()
 
-def ensure_valid(source):
-    now = dt.datetime.now(dt.timezone.utc)
+class PreviousJstEdition(RuntimeError):
+    """A fresh artifact still represents the immediately previous JST day."""
+
+
+def ensure_valid(source, now=None):
+    now = now if now is not None else dt.datetime.now(dt.timezone.utc)
     model=json.loads(source['data/model-ranking.json'].decode('utf-8'))
     generated=dt.datetime.fromisoformat(model['generated_at'].replace('Z','+00:00'))
     if generated.tzinfo is None or not dt.timedelta(0)<=now-generated<dt.timedelta(hours=5):
         raise RuntimeError('Generated model timestamp is stale or future')
     today=now.astimezone(JST).date()
     if model['today']['date']!=today.isoformat() or model['tomorrow']['date']!=(today+dt.timedelta(days=1)).isoformat():
-        raise RuntimeError('Date mismatch between website and model')
+        dates=(model['today']['date'],model['tomorrow']['date'])
+        detail=f'expected JST {today}; artifact today={dates[0]}, tomorrow={dates[1]}'
+        yesterday=today-dt.timedelta(days=1)
+        if generated.astimezone(JST).date()==yesterday and dates==(yesterday.isoformat(),today.isoformat()):
+            raise PreviousJstEdition('Date mismatch between website and model: '+detail)
+        raise RuntimeError('Date mismatch between website and model: '+detail)
     for key in ('today','tomorrow'):
         d=model[key]
         if d['status']!='model_reference' or len(d['entries'])!=9:raise RuntimeError(key+' unavailable; keep last live edition')
@@ -505,17 +514,97 @@ def regional_self_test():
     print('PASS: homepage regional article, nine links, idempotence and no legacy regression')
 
 
+def read_source(r):
+    with source_artifact(r) as archive:
+        source={rel:extract_member(archive,rel) for rel in FILES}
+        source['data/model-ranking.json']=extract_member(archive,'data/model-ranking.json')
+    return source
+
+
+def wait_for_valid_source(select=selected_build, read=read_source, validate=ensure_valid,
+                          pause=time.sleep, attempts=5, delay=45, warn=print):
+    rejected={}
+    def check():
+        r=select()
+        if r is None or r['id'] in rejected:
+            return None
+        source=read(r)
+        try:
+            validate(source)
+        except PreviousJstEdition as exc:
+            rejected[r['id']]=exc
+            warn(f"::warning::Pages run {r['id']} is the previous JST edition; waiting for a replacement", flush=True)
+            return None
+        return r, source
+    try:
+        return wait_for_build(check,pause,attempts,delay,warn)
+    except RuntimeError as exc:
+        if rejected and str(exc).startswith('No successful current-main Pages build after retries'):
+            raise RuntimeError(f'No current JST edition after retries; prior production preserved. {list(rejected.values())[-1]}') from exc
+        raise
+
+
+def rollover_self_test():
+    now=dt.datetime(2026,12,9,17,21,tzinfo=dt.timezone.utc)
+    def fixture(today,tomorrow,generated='2026-12-09T13:20:00+00:00'):
+        return {'data/model-ranking.json':json.dumps(dict(generated_at=generated,today={'date':today},tomorrow={'date':tomorrow})).encode()}
+    try:
+        ensure_valid(fixture('2026-12-09','2026-12-10'),now)
+    except PreviousJstEdition:
+        pass
+    else:
+        raise AssertionError('Previous JST edition must be rejected')
+    for source in (fixture('2026-12-08','2026-12-09'),fixture('2026-12-09','2026-12-10','2026-12-09T11:00:00+00:00')):
+        try:
+            ensure_valid(source,now)
+        except PreviousJstEdition:
+            raise AssertionError('Unrelated validation failure must not be retried')
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('Invalid dates or timestamp accepted')
+    reads=[]; delays=[]
+    def read(r):
+        reads.append(r['id'])
+        return r['id']
+    def validate(source):
+        if source==1: raise PreviousJstEdition('previous day')
+        if source==3: raise RuntimeError('invalid other invariant')
+    quiet=lambda *args,**kwargs:None
+    candidates=iter([{'id':1},{'id':1},{'id':2}])
+    assert wait_for_valid_source(lambda:next(candidates),read,validate,delays.append,3,1,quiet)==({'id':2},2)
+    assert reads==[1,2] and delays==[1,1]
+    reads.clear(); delays.clear()
+    try:
+        wait_for_valid_source(lambda:{'id':1},read,validate,delays.append,3,1,quiet)
+    except RuntimeError as exc:
+        assert 'prior production preserved' in str(exc)
+    else:
+        raise AssertionError('Previous edition was accepted on exhaustion')
+    assert reads==[1] and delays==[1,1]
+    delays.clear()
+    try:
+        wait_for_valid_source(lambda:{'id':3},read,validate,delays.append,3,1,quiet)
+    except RuntimeError as exc:
+        assert str(exc)=='invalid other invariant'
+    else:
+        raise AssertionError('Unrelated validation failure was hidden')
+    assert not delays
+    print('PASS: JST rollover replacement, exhaustion and immediate unrelated failure')
+
+
 def self_test():
+    rollover_self_test()
     regional_self_test()
     title_self_test()
     metadata_self_test()
     candidates = iter([None, None, {'id': 123}])
     delays = []
-    assert wait_for_build(lambda: next(candidates), delays.append, attempts=3, delay=1) == {'id': 123}
+    assert wait_for_build(lambda: next(candidates), delays.append, attempts=3, delay=1, warn=lambda *a,**kw:None) == {'id': 123}
     assert delays == [1, 1]
     delays.clear()
     try:
-        wait_for_build(lambda: None, delays.append, attempts=3, delay=1)
+        wait_for_build(lambda: None, delays.append, attempts=3, delay=1, warn=lambda *a,**kw:None)
     except RuntimeError as exc:
         assert 'prior production preserved' in str(exc)
     else:
@@ -623,12 +712,8 @@ def main():
     if sys.argv[1:]==['--self-test']:
         return
     assert TOKEN and FTP_USER and FTP_PASSWORD, 'Existing action token and FTPS secrets required'
-    r=wait_for_build()
+    r, source=wait_for_valid_source()
     print('Using exact verified source Pages run',r['id'],'commit',r['head_sha'][:12])
-    with source_artifact(r) as archive:
-        source={rel:extract_member(archive,rel) for rel in FILES}
-        source['data/model-ranking.json']=extract_member(archive,'data/model-ranking.json')
-    ensure_valid(source)
     with tempfile.TemporaryDirectory(prefix='kanto-model-lolipop-') as wd:
         guarded_sync(source,Path(wd))
 if __name__=='__main__':main()

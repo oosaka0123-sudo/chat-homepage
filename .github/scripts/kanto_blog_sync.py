@@ -2,8 +2,9 @@
 """Publish the Kanto local blog (/blog/) and model profile (/model/) to Lolipop.
 
 Source: the newest successful Kanto Pages build of the current kanto-surfer-ks main.
-Scope: blog/**, model/index.html, three model photos and the blog/model lines of
-sitemap.xml. Nothing else on the live site is read for writing or changed.
+Scope: blog/**, model/index.html, three model photos, the share-button assets
+(page-share.css/js, used only by these pages on the live site) and the blog/model
+lines of sitemap.xml. Nothing else on the live site is read for writing or changed.
 
 Safety:
 - Never deletes a remote file or directory (only this run's own temporary files).
@@ -35,6 +36,7 @@ NS = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 POST = re.compile(r"blog/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)/index\.html")
 MODEL_PAGE = "model/index.html"
 MODEL_PHOTOS = ("media/model-cafe.jpg", "media/model-sea.jpg", "media/model-wax.jpg")
+SHARE_ASSETS = ("page-share.css", "page-share.js")
 BLOG_INDEX = "blog/index.html"
 SITEMAP = "sitemap.xml"
 MAX_POSTS = 500
@@ -51,7 +53,7 @@ def need(condition, message):
 def managed_rel(rel):
     """Only these remote paths may ever be written by this publisher."""
     return (rel in (BLOG_INDEX, MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
-            or POST.fullmatch(rel) is not None)
+            or rel in SHARE_ASSETS or POST.fullmatch(rel) is not None)
 
 
 def route(rel):
@@ -81,7 +83,8 @@ def read_source(run):
     with model.source_artifact(run) as archive:
         for m in archive.getmembers():
             rel = m.name[2:] if m.name.startswith("./") else m.name
-            if rel.startswith("blog/") or rel in (MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS:
+            if (rel.startswith("blog/") or rel in (MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
+                    or rel in SHARE_ASSETS):
                 if m.isdir():
                     continue
                 need(m.isfile(), "Unexpected non-file in Pages artifact: " + rel)
@@ -125,6 +128,10 @@ def validate_source(files):
         need('"@type":"BlogPosting"' in text, "Post lacks BlogPosting data: " + rel)
     for rel in MODEL_PHOTOS:
         need(rel in files and files[rel][:3] == b"\xff\xd8\xff", "Missing or non-JPEG model photo: " + rel)
+    for rel in SHARE_ASSETS:
+        need(rel in files and files[rel].startswith(b"/*") and b"\0" not in files[rel],
+             "Missing or unexpected share asset: " + rel)
+        files[rel].decode("utf-8")
 
     urls = sitemap_urls(files[SITEMAP])
     source_posts = [u for u in urls if u.startswith(BASE + "blog/") and u != BASE + "blog/"]
@@ -132,6 +139,34 @@ def validate_source(files):
     need(sorted(source_posts) == sorted(BASE + route(rel) for rel in posts),
          "Source sitemap and blog pages disagree")
     return source_posts
+
+
+ASSET_TAG = re.compile(r'<(?:link|script|img|source)\b[^>]*?\b(?:href|src)="([^"]+)"', re.I)
+
+
+def local_assets(rel, html):
+    """Same-site files (CSS, JS, images, manifest) that a page needs to render."""
+    out = set()
+    for ref in ASSET_TAG.findall(html):
+        ref = ref.split("#", 1)[0].split("?", 1)[0]
+        if not ref or ref.startswith(("http:", "https:", "//", "data:", "mailto:")):
+            continue
+        joined = ref.lstrip("/") if ref.startswith("/") else posixpath.join(posixpath.dirname(rel), ref)
+        path = posixpath.normpath(joined)
+        need(path not in ("", ".") and not path.startswith(("..", "/")), "Asset path escapes site root: " + ref)
+        if ref.endswith("/") or "." not in posixpath.basename(path):
+            continue  # a page link (e.g. canonical), not a file
+        out.add(path)
+    return out
+
+
+def missing_assets(stage, exists):
+    """Every same-site asset of a staged page must be staged too or already live."""
+    needed = set()
+    for rel, data in stage.items():
+        if rel.endswith(".html"):
+            needed |= local_assets(rel, data.decode("utf-8"))
+    return sorted(p for p in needed if p not in stage and not exists(p))
 
 
 # ---------------------------------------------------------------- plan
@@ -175,7 +210,7 @@ def withdrawn_page():
 def plan(files, post_urls, live_sitemap):
     """Stage every managed path. Returns {rel: bytes}."""
     stage = {BLOG_INDEX: files[BLOG_INDEX], MODEL_PAGE: files[MODEL_PAGE]}
-    for rel in MODEL_PHOTOS:
+    for rel in MODEL_PHOTOS + SHARE_ASSETS:
         stage[rel] = files[rel]
     for url in post_urls:
         stage[url[len(BASE):] + "index.html"] = files[url[len(BASE):] + "index.html"]
@@ -195,15 +230,16 @@ def plan(files, post_urls, live_sitemap):
 
 def upload_order(rels):
     """Content first, then the blog index, the sitemap last."""
-    rank = lambda rel: (2 if rel == SITEMAP else 1 if rel == BLOG_INDEX else 0, rel)
+    rank = lambda rel: (3 if rel == SITEMAP else 2 if rel == BLOG_INDEX
+                        else 0 if rel in SHARE_ASSETS else 1, rel)
     return sorted(rels, key=rank)
 
 
 # ---------------------------------------------------------------- live I/O
 
-def public(rel):
+def public(rel, allow=None):
     """Public bytes, or None when the path is a 404."""
-    need(managed_rel(rel), "HTTP path outside allowlist")
+    need((allow or managed_rel)(rel), "HTTP path outside allowlist")
     expected = BASE + route(rel)
     req = urllib.request.Request(expected + "?ks_blog_sync=" + str(time.time_ns()), headers={
         "User-Agent": "KS-blog-sync/1.0", "Cache-Control": "no-cache, no-store",
@@ -225,8 +261,30 @@ def public(rel):
         time.sleep(2 * (attempt + 1))
 
 
+def public_exists(path):
+    """Read-only HEAD of any same-site path; True only for a direct 200."""
+    expected = BASE + path
+    req = urllib.request.Request(expected, method="HEAD", headers={
+        "User-Agent": "KS-blog-sync/1.0", "Cache-Control": "no-cache"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                final = urllib.parse.urlsplit(response.url)._replace(query="", fragment="").geturl()
+                return response.status == 200 and final == expected
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 or attempt == 2:
+                return False
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 2:
+                raise RuntimeError("HTTP connection failed: " + path) from None
+        time.sleep(2 * (attempt + 1))
+
+
 class Store:
     """Explicit FTPS with certificate verification and an encrypted data channel."""
+
+    def __init__(self, allow=None):
+        self.allow = allow or managed_rel
 
     def __enter__(self):
         self.ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=35)
@@ -262,7 +320,7 @@ class Store:
         return current
 
     def read(self, rel):
-        need(managed_rel(rel), "FTP path outside allowlist")
+        need(self.allow(rel), "FTP path outside allowlist")
         parent, name = posixpath.split(rel)
         directory = self.directory(parent)
         if directory is None:
@@ -276,7 +334,7 @@ class Store:
         return out.getvalue()
 
     def put(self, rel, data):
-        need(managed_rel(rel), "FTP path outside allowlist")
+        need(self.allow(rel), "FTP path outside allowlist")
         parent, name = posixpath.split(rel)
         directory = self.directory(parent, create=True)
         tmp = ".ks-blog-" + uuid.uuid4().hex + ".tmp"
@@ -306,7 +364,7 @@ def snapshot(store, rels, fetch=public):
 def transaction(store_factory, fetch, before, stage):
     changed = upload_order(rel for rel in stage if before[rel] != stage[rel])
     if not changed:
-        print(f"PASS: all {len(stage)} blog/model paths already current")
+        print(f"PASS: all {len(stage)} managed paths already current")
         return []
     attempted = []
     try:
@@ -353,6 +411,8 @@ def main():
         live_sitemap = store.read(SITEMAP)
         need(live_sitemap is not None and public(SITEMAP) == live_sitemap, "Live sitemap unreadable")
         stage = plan(files, post_urls, live_sitemap)
+        missing = missing_assets(stage, public_exists)
+        need(not missing, "Pages would load files missing on the live site: " + ", ".join(missing))
         before = snapshot(store, stage)
     transaction(Store, public, before, stage)
     print(f"Blog posts live: {len(post_urls)}")

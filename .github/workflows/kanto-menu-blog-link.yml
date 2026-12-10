@@ -1,0 +1,52 @@
+name: Kanto menu link to local blog (Lolipop)
+
+# Adds a 「地域ブログ」 link before 「サイト概要」 in the サイト情報 menus of the
+# existing live Kanto pages (home, about, contact, privacy, 9 spots, 9 guides).
+# Pull requests only read the live pages over HTTPS and print the plan.
+# A manual run on main publishes with backup, byte verification and restore.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/kanto-menu-blog-link.yml'
+      - '.github/scripts/kanto_menu_blog_link.py'
+      - '.github/scripts/test_kanto_menu_blog_link.py'
+      - '.github/scripts/kanto_blog_sync.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests (no network, no secrets)
+        run: python3 .github/scripts/test_kanto_menu_blog_link.py
+      - name: Read-only plan against the live pages (no secrets)
+        run: python3 .github/scripts/kanto_menu_blog_link.py --plan-public
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: kanto-best9-lolipop-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Insert the menu links with backup and verification
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 .github/scripts/kanto_menu_blog_link.py

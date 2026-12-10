@@ -3,7 +3,8 @@
 
 Source: the newest successful Kanto Pages build of the current kanto-surfer-ks main.
 Scope: blog/**, model/index.html, three model photos, the share-button assets
-(page-share.css/js, used only by these pages on the live site) and the blog/model
+(page-share.css/js), the app manifest these pages link (kanto.webmanifest) and the
+blog/model
 lines of sitemap.xml. Nothing else on the live site is read for writing or changed.
 
 Safety:
@@ -16,6 +17,7 @@ Safety:
 """
 import ftplib
 import io
+import json
 import posixpath
 import re
 import ssl
@@ -37,6 +39,8 @@ POST = re.compile(r"blog/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)/index\.htm
 MODEL_PAGE = "model/index.html"
 MODEL_PHOTOS = ("media/model-cafe.jpg", "media/model-sea.jpg", "media/model-wax.jpg")
 SHARE_ASSETS = ("page-share.css", "page-share.js")
+MANIFEST = "kanto.webmanifest"
+ICON = re.compile(r"/app-icons/icon-\d{2,4}\.png")
 BLOG_INDEX = "blog/index.html"
 SITEMAP = "sitemap.xml"
 MAX_POSTS = 500
@@ -53,7 +57,7 @@ def need(condition, message):
 def managed_rel(rel):
     """Only these remote paths may ever be written by this publisher."""
     return (rel in (BLOG_INDEX, MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
-            or rel in SHARE_ASSETS or POST.fullmatch(rel) is not None)
+            or rel in SHARE_ASSETS or rel == MANIFEST or POST.fullmatch(rel) is not None)
 
 
 def route(rel):
@@ -84,7 +88,7 @@ def read_source(run):
         for m in archive.getmembers():
             rel = m.name[2:] if m.name.startswith("./") else m.name
             if (rel.startswith("blog/") or rel in (MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
-                    or rel in SHARE_ASSETS):
+                    or rel in SHARE_ASSETS or rel == MANIFEST):
                 if m.isdir():
                     continue
                 need(m.isfile(), "Unexpected non-file in Pages artifact: " + rel)
@@ -132,6 +136,12 @@ def validate_source(files):
         need(rel in files and files[rel].startswith(b"/*") and b"\0" not in files[rel],
              "Missing or unexpected share asset: " + rel)
         files[rel].decode("utf-8")
+    need(MANIFEST in files, "Pages build lacks " + MANIFEST)
+    data = json.loads(files[MANIFEST].decode("utf-8"))
+    need(isinstance(data, dict) and data.get("start_url") == "/" and data.get("scope") == "/"
+         and isinstance(data.get("icons"), list) and data["icons"]
+         and all(isinstance(i, dict) and isinstance(i.get("src"), str) and ICON.fullmatch(i["src"])
+                 for i in data["icons"]), "Unexpected app manifest")
 
     urls = sitemap_urls(files[SITEMAP])
     source_posts = [u for u in urls if u.startswith(BASE + "blog/") and u != BASE + "blog/"]
@@ -166,6 +176,8 @@ def missing_assets(stage, exists):
     for rel, data in stage.items():
         if rel.endswith(".html"):
             needed |= local_assets(rel, data.decode("utf-8"))
+        elif rel == MANIFEST:
+            needed |= {i["src"].lstrip("/") for i in json.loads(data)["icons"]}
     return sorted(p for p in needed if p not in stage and not exists(p))
 
 
@@ -210,7 +222,7 @@ def withdrawn_page():
 def plan(files, post_urls, live_sitemap):
     """Stage every managed path. Returns {rel: bytes}."""
     stage = {BLOG_INDEX: files[BLOG_INDEX], MODEL_PAGE: files[MODEL_PAGE]}
-    for rel in MODEL_PHOTOS + SHARE_ASSETS:
+    for rel in MODEL_PHOTOS + SHARE_ASSETS + (MANIFEST,):
         stage[rel] = files[rel]
     for url in post_urls:
         stage[url[len(BASE):] + "index.html"] = files[url[len(BASE):] + "index.html"]
@@ -231,7 +243,7 @@ def plan(files, post_urls, live_sitemap):
 def upload_order(rels):
     """Content first, then the blog index, the sitemap last."""
     rank = lambda rel: (3 if rel == SITEMAP else 2 if rel == BLOG_INDEX
-                        else 0 if rel in SHARE_ASSETS else 1, rel)
+                        else 0 if rel in SHARE_ASSETS or rel == MANIFEST else 1, rel)
     return sorted(rels, key=rank)
 
 

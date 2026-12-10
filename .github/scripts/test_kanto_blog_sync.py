@@ -25,6 +25,7 @@ def sitemap(urls):
 
 LIVE_BASE = [B, B + "spots/kugenuma/", B + "about/", B + "guides/kugenuma/"]
 JPEG = b"\xff\xd8\xff\xe0" + b"x" * 20
+WEBP = b"RIFF\x00\x10\x00\x00WEBPVP8 " + b"x" * 2000
 MANIFEST_OK = b'{"start_url":"/","scope":"/","icons":[{"src":"/app-icons/icon-192.png"},{"src":"/app-icons/icon-512.png"}]}'
 
 
@@ -101,6 +102,18 @@ def test_validate():
     rejected(s.validate_source, bad)
     assert not s.managed_rel("index.html") and not s.managed_rel("spots/kugenuma/index.html")
     assert not s.managed_rel("blog/../index.html") and not s.managed_rel("data/index.json")
+    # A post's generated image: WebP only, next to an existing post, size-limited.
+    hero = f"blog/{one}/hero.webp"
+    ok = dict(files); ok[hero] = WEBP
+    assert s.validate_source(ok) == [B + f"blog/{one}/"] and s.managed_rel(hero)
+    for data in (b"<svg>" + b"x" * 2000, b"RIFF" + b"x" * (s.MAX_HERO + 1), b"RIFF0000WEBP"):
+        bad = dict(files); bad[hero] = data
+        rejected(s.validate_source, bad)
+    bad = dict(files); bad["blog/2026-12-11-other/hero.webp"] = WEBP
+    rejected(s.validate_source, bad)
+    bad = dict(files); bad[f"blog/{one}/hero.png"] = WEBP
+    rejected(s.validate_source, bad)
+    assert not s.managed_rel("blog/hero.webp") and not s.managed_rel(f"blog/{one}/x.webp")
     print("PASS: source validation and allowlist")
 
 
@@ -115,6 +128,15 @@ def test_sitemap_and_plan():
     stage = s.plan(source([a, b]), [B + f"blog/{b}/", B + f"blog/{a}/"], out)
     assert set(stage) == {s.BLOG_INDEX, s.MODEL_PAGE, s.SITEMAP, *s.MODEL_PHOTOS, *s.SHARE_ASSETS, s.MANIFEST,
                           f"blog/{a}/index.html", f"blog/{b}/index.html"}
+    withimg = source([a, b]); withimg[f"blog/{a}/hero.webp"] = WEBP
+    stage = s.plan(withimg, [B + f"blog/{b}/", B + f"blog/{a}/"], out)
+    assert stage[f"blog/{a}/hero.webp"] == WEBP and f"blog/{b}/hero.webp" not in stage
+    order = s.upload_order(stage)
+    assert order.index(f"blog/{a}/hero.webp") < order.index(f"blog/{a}/index.html")  # image before its page
+    assert s.missing_assets({f"blog/{a}/index.html": b'<img src="hero.webp">', f"blog/{a}/hero.webp": WEBP},
+                            lambda p: False) == []
+    assert s.missing_assets({f"blog/{a}/index.html": b'<img src="hero.webp">'}, lambda p: False) == \
+        [f"blog/{a}/hero.webp"]
     # A post removed from the source is replaced by a noindex page, not deleted.
     live3 = s.patch_sitemap(live, [B + f"blog/{x}/" for x in (a, b, c)])
     stage = s.plan(source([a, b]), [B + f"blog/{a}/", B + f"blog/{b}/"], live3)

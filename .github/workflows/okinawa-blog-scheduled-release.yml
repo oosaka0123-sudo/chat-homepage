@@ -1,0 +1,110 @@
+name: Okinawa blog scheduled release
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/okinawa-blog-scheduled-release.yml'
+      - 'ops/okinawa-blog-release/**'
+  schedule:
+    - cron: '11 23 * * *' # 08:11 JST, after the 07:20 JST producer
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('okinawa-blog-scheduled-test-{0}', github.event.pull_request.number) || 'deploy-okinawa-only' }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact scope, conflict protection and rollback
+        run: python3 -E ops/okinawa-blog-release/test_release.py
+  release:
+    needs: check
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.OKINAWA_BLOG_AUTO_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify wave delivery cannot write blog files
+        run: |
+          set -euo pipefail
+          grep -Fq 'public_files - blog' .github/workflows/okinawa-only-publish.yml
+          grep -Fq 'Wave deployment must not contain a blog directory.' .github/workflows/okinawa-only-publish.yml
+      - name: Download only a fresh scheduled producer package from its private repository
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.OKINAWA_BLOG_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::Missing Actions read credential for the Okinawa producer.'
+            exit 1
+          fi
+          repo=oosaka0123-sudo/okinawa-surfer-ks
+          day="$(TZ=Asia/Tokyo date +%F)"
+          now="$(date +%s)"
+          start="$(date -d "$day 00:00:00 +0900" +%s)"
+          min="$((now - 7200))"
+          if (( start > min )); then min="$start"; fi
+          runs="$(gh api --method GET "repos/$repo/actions/workflows/okinawa-blog-preview.yml/runs" -f branch=main -f event=schedule -f status=success -f per_page=12)"
+          run="$(jq -r --arg repo "$repo" --argjson min "$min" --argjson now "$now" '
+            [.workflow_runs[] | select(
+                .event == "schedule" and .conclusion == "success" and .head_branch == "main"
+                and .head_repository.full_name == $repo
+                and .path == ".github/workflows/okinawa-blog-preview.yml"
+                and (.created_at | fromdateiso8601) >= $min
+                and (.created_at | fromdateiso8601) <= $now
+              )] | sort_by(.created_at) | last | .id // empty' <<<"$runs")"
+          if [[ ! "$run" =~ ^[0-9]+$ ]]; then
+            echo '::error::No fresh successful scheduled producer run. Nothing was published.'
+            exit 1
+          fi
+          artifacts="$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=30")"
+          jq -e '[.artifacts[] | select(.name == "okinawa-blog-three-file-release" and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1000000)] | length == 1' <<<"$artifacts" >/dev/null
+          stage="$RUNNER_TEMP/okinawa-blog-stage"
+          mkdir "$stage"
+          gh run download "$run" --repo "$repo" --name okinawa-blog-three-file-release --dir "$stage"
+          (cd "$stage"; test -f okinawa-blog.zip; test -f okinawa-blog.zip.sha256; test "$(find . -mindepth 1 | wc -l)" -eq 2)
+          sha="$(sha256sum "$stage/okinawa-blog.zip" | cut -d' ' -f1)"
+          test "$(cat "$stage/okinawa-blog.zip.sha256")" = "$sha  okinawa-blog.zip"
+          python3 - "$stage/okinawa-blog.zip" "$day" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"ops/okinawa-blog-release")
+          from release import LIMIT, read_bundle
+          path = Path(sys.argv[1])
+          if not 0 < path.stat().st_size <= LIMIT:
+              raise ValueError("Oversize bundle")
+          read_bundle(path.read_bytes(), sys.argv[2])
+          PY
+          printf 'day=%s\nsha=%s\n' "$day" "$sha" >> "$GITHUB_OUTPUT"
+      - name: Reuse the guarded three-file publisher and verify public bytes
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          BUNDLE_SHA256: ${{ steps.source.outputs.sha }}
+          DAY: ${{ steps.source.outputs.day }}
+        run: |
+          set -euo pipefail
+          test -n "$FTP_USER" && test -n "$FTP_PASSWORD"
+          file="$RUNNER_TEMP/okinawa-blog-stage/okinawa-blog.zip"
+          preflight="$(python3 -E ops/okinawa-blog-release/release.py preflight "$DAY" "$file" '')"
+          if [[ "$preflight" =~ ^Preflight\ baseline\ SHA-256:\ ([a-f0-9]{64})$ ]]; then
+            baseline="${BASH_REMATCH[1]}"
+          else
+            echo '::error::Unexpected live preflight output. Nothing was published.'
+            exit 1
+          fi
+          python3 -E ops/okinawa-blog-release/release.py publish "$DAY" "$file" "$baseline"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: okinawa-scheduled-blog-originals-${{ github.run_id }}
+          path: ${{ runner.temp }}/okinawa-blog-backup/
+          if-no-files-found: ignore
+          retention-days: 7

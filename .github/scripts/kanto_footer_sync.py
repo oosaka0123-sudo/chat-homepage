@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Synchronize the common site-information footer on existing Kanto pages only.
+
+Blog and model pages are already published in full by kanto_blog_sync.
+The main/spot/guide/info/app pages are maintained by partial publishers,
+so copy just the reviewed site-information navigation, leaving other bytes intact.
+"""
+import re
+import sys
+from urllib.parse import urljoin
+
+import kanto_blog_sync as sync
+import kanto_model_sync as model
+
+PAGES = ("index.html",) + tuple(f"{kind}/{slug}/index.html" for kind in ("spots", "guides") for slug in model.SLUGS) + tuple(f"{slug}/index.html" for slug in ("about", "contact", "privacy", "contact/thanks", "app"))
+LINKS = (("/blog/", "地域ブログ"), ("/about/", "サイト概要"), ("/model/", "モデル紹介"), ("/contact/", "お問い合わせ"), ("/privacy/", "プライバシー"))
+FOOT = re.compile(r'<footer class="site-footer">.*?</footer>', re.S)
+NAV = re.compile(r'<nav class="trust-links" aria-label="サイト情報">.*?</nav>', re.S)
+LINK = re.compile(r'<a href="([^"]+)">([^<]+)</a>')
+need = sync.need
+
+
+def allowed(rel):
+    return rel in PAGES
+
+
+def nav_of(rel, raw):
+    need(raw is not None, "Missing live/source page: " + rel)
+    page = raw.decode("utf-8")
+    foot = list(FOOT.finditer(page))
+    need(len(foot) == 1, "Expected one site footer: " + rel)
+    nav = list(NAV.finditer(foot[0].group()))
+    need(len(nav) == 1, "Expected one site-information navigation: " + rel)
+    start = foot[0].start() + nav[0].start()
+    end = foot[0].start() + nav[0].end()
+    inner = nav[0].group().split(">", 1)[1][:-6]
+    links = LINK.findall(inner)
+    need(not LINK.sub("", inner).strip(), "Unexpected markup in site-info navigation: " + rel)
+    base = sync.BASE + sync.route(rel)
+    resolved = tuple((urljoin(base, href), label) for href, label in links)
+    expected = tuple((urljoin(sync.BASE, href), label) for href, label in LINKS)
+    # Known old navigation lacks only the model; reject other unreviewed changes.
+    need(resolved in (expected, expected[:2] + expected[3:]), "Unexpected site-info links: " + rel)
+    return page, start, end, resolved
+
+
+def canonical(source):
+    _, _, _, links = nav_of("index.html", source)
+    need(links == tuple((urljoin(sync.BASE, href), label) for href, label in LINKS),
+         "Reviewed build lacks common model link")
+    return '<nav class="trust-links" aria-label="サイト情報">' + "".join(
+        f'<a href="{href}">{label}</a>' for href, label in LINKS) + '</nav>'
+
+
+def patch(rel, raw, nav):
+    need(allowed(rel), "Footer path outside Kanto allowlist")
+    page, start, end, _ = nav_of(rel, raw)
+    updated = page[:start] + nav + page[end:]
+    result = updated.encode("utf-8")
+    check, a, b, links = nav_of(rel, result)
+    need(check[:a] == page[:start] and check[b:] == page[end:], "Non-navigation content changed")
+    need(links == tuple((urljoin(sync.BASE, href), label) for href, label in LINKS), "Footer link verification failed")
+    return result
+
+
+def self_test():
+    assert len(PAGES) == 24 and len(set(PAGES)) == 24
+    def fixture(links):
+        return ('<main>本文</main><footer class="site-footer"><p>既存</p>'
+                '<nav class="trust-links" aria-label="サイト情報">' +
+                ''.join(f'<a href="{href}">{label}</a>' for href,label in links) +
+                '</nav><a href="/app/">アプリとして追加</a></footer>').encode()
+    nav = canonical(fixture(LINKS))
+    for rel in PAGES:
+        old = fixture(LINKS[:2] + LINKS[3:])
+        new = patch(rel, old, nav)
+        assert new == fixture(LINKS) and patch(rel, new, nav) == new
+    for bad in (None, b'<main>x</main>', fixture(LINKS)+fixture(LINKS), fixture(LINKS+(("/other/","other"),))):
+        try:
+            patch("index.html", bad, nav)
+        except (RuntimeError, UnicodeDecodeError):
+            continue
+        raise AssertionError("Unexpected footer accepted")
+    print("PASS: 24 allowed pages, model link, identical navigation, other bytes preserved, idempotence, malformed rejection")
+
+
+def main():
+    self_test()
+    if sys.argv[1:] == ["--self-test"]:
+        return
+    need(model.TOKEN, "Action token required")
+    run = sync.select_source()
+    if run is None:
+        print("::notice::No successful current-main Kanto Pages build; no footer changes.")
+        return
+    with model.source_artifact(run) as archive:
+        nav = canonical(model.extract_member(archive, "index.html"))
+    need(sync.public_exists("model/"), "Model page must be live before linking")
+    fetch = lambda rel: sync.public(rel, allowed)
+    if sys.argv[1:] == ["--plan-public"]:
+        before = {rel: fetch(rel) for rel in PAGES}
+    else:
+        need(model.FTP_USER and model.FTP_PASSWORD, "FTPS secrets required")
+        with sync.Store(allowed) as store:
+            before = sync.snapshot(store, PAGES, fetch)
+    stage = {rel: patch(rel, before[rel], nav) for rel in PAGES}
+    changed = {rel: raw for rel, raw in stage.items() if raw != before[rel]}
+    print(f"Footer plan: {len(changed)} changes across {len(PAGES)} Kanto pages")
+    if sys.argv[1:] == ["--plan-public"]:
+        return
+    if changed:
+        sync.transaction(lambda: sync.Store(allowed), fetch,
+                         {rel: before[rel] for rel in changed}, changed)
+    for rel in PAGES:
+        raw = fetch(rel)
+        need(raw == stage[rel], "Final public footer verification failed: " + rel)
+    print("PASS: all 24 public page footers verified; blog/model handled by full sync")
+
+
+if __name__ == "__main__":
+    main()

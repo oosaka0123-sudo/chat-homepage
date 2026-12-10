@@ -2,7 +2,7 @@
 """Publish the Kanto local blog (/blog/) and model profile (/model/) to Lolipop.
 
 Source: the newest successful Kanto Pages build of the current kanto-surfer-ks main.
-Scope: blog/**, model/index.html, three model photos, the share-button assets
+Scope: blog/** (post pages and each post's optional hero.webp illustration), model/index.html, three model photos, the share-button assets
 (page-share.css/js), the app manifest these pages link (kanto.webmanifest) and the
 blog/model
 lines of sitemap.xml. Nothing else on the live site is read for writing or changed.
@@ -36,6 +36,9 @@ BASE = model.TARGET  # https://kanto.rss7.net/
 ROOT = "/kanto"
 NS = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 POST = re.compile(r"blog/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)/index\.html")
+# A post's generated illustration (kanto-surfer-ks scripts/local_blog_image.php), next to its page.
+HERO = re.compile(r"blog/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)/hero\.webp")
+MAX_HERO = 500_000
 MODEL_PAGE = "model/index.html"
 MODEL_PHOTOS = ("media/model-cafe.jpg", "media/model-sea.jpg", "media/model-wax.jpg")
 SHARE_ASSETS = ("page-share.css", "page-share.js")
@@ -57,7 +60,8 @@ def need(condition, message):
 def managed_rel(rel):
     """Only these remote paths may ever be written by this publisher."""
     return (rel in (BLOG_INDEX, MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
-            or rel in SHARE_ASSETS or rel == MANIFEST or POST.fullmatch(rel) is not None)
+            or rel in SHARE_ASSETS or rel == MANIFEST or POST.fullmatch(rel) is not None
+            or HERO.fullmatch(rel) is not None)
 
 
 def route(rel):
@@ -113,8 +117,15 @@ def validate_source(files):
          "Pages build lacks blog index, model page or sitemap")
     for rel in files:
         if rel.startswith("blog/") and rel != BLOG_INDEX:
-            need(POST.fullmatch(rel) is not None, "Unexpected file under blog/: " + rel)
+            need(POST.fullmatch(rel) is not None or HERO.fullmatch(rel) is not None,
+                 "Unexpected file under blog/: " + rel)
     posts = sorted(rel for rel in files if POST.fullmatch(rel))
+    for rel in files:
+        if HERO.fullmatch(rel):
+            data = files[rel]
+            need(rel.rsplit("/", 1)[0] + "/index.html" in files, "Image without its post: " + rel)
+            need(1000 <= len(data) <= MAX_HERO and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+                 "Missing, oversized or non-WebP post image: " + rel)
     need(len(posts) <= MAX_POSTS, "Too many blog posts")
 
     def html(rel, canonical):
@@ -226,6 +237,9 @@ def plan(files, post_urls, live_sitemap):
         stage[rel] = files[rel]
     for url in post_urls:
         stage[url[len(BASE):] + "index.html"] = files[url[len(BASE):] + "index.html"]
+        hero = url[len(BASE):] + "hero.webp"
+        if hero in files:
+            stage[hero] = files[hero]
     live_posts = [u for u in sitemap_urls(live_sitemap)
                   if u.startswith(BASE + "blog/") and u != BASE + "blog/"]
     gone = [u for u in live_posts if u not in post_urls]
@@ -243,7 +257,7 @@ def plan(files, post_urls, live_sitemap):
 def upload_order(rels):
     """Content first, then the blog index, the sitemap last."""
     rank = lambda rel: (3 if rel == SITEMAP else 2 if rel == BLOG_INDEX
-                        else 0 if rel in SHARE_ASSETS or rel == MANIFEST else 1, rel)
+                        else 0 if rel in SHARE_ASSETS or rel == MANIFEST or HERO.fullmatch(rel) else 1, rel)
     return sorted(rels, key=rank)
 
 

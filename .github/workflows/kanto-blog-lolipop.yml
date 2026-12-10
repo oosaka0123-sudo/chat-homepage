@@ -1,0 +1,53 @@
+name: Kanto local blog and model page to Lolipop
+
+# Publishes https://kanto.rss7.net/blog/ (daily local posts), /model/ and their
+# sitemap lines from the newest successful Kanto Pages build of current main.
+# No remote deletes; backup, byte verification and restore on failure.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/kanto-blog-lolipop.yml'
+      - '.github/scripts/kanto_blog_sync.py'
+      - '.github/scripts/test_kanto_blog_sync.py'
+  schedule:
+    - cron: '53 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests (no network, no secrets)
+        run: python3 .github/scripts/test_kanto_blog_sync.py
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Same lock as every other Kanto Lolipop publisher. Never race on shared files.
+    concurrency:
+      group: kanto-best9-lolipop-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish blog and model pages with backup and verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 .github/scripts/kanto_blog_sync.py

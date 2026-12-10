@@ -16,6 +16,7 @@ on:
       - '.github/scripts/test_kanto_blog_sync.py'
       - '.github/scripts/kanto_region_blog.py'
       - '.github/scripts/test_kanto_region_blog.py'
+      - '.github/scripts/kanto_footer_sync.py'
   schedule:
     - cron: '53 * * * *'
   workflow_dispatch:
@@ -36,6 +37,7 @@ jobs:
         run: |
           python3 .github/scripts/test_kanto_blog_sync.py
           python3 .github/scripts/test_kanto_region_blog.py
+          python3 .github/scripts/kanto_footer_sync.py --self-test
 
   plan:
     if: github.event_name == 'pull_request'
@@ -50,6 +52,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/kanto_region_blog.py --plan-public
+      - name: Read-only common footer plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/kanto_footer_sync.py --plan-public
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -82,3 +88,13 @@ jobs:
           set -euo pipefail
           set +x
           python3 .github/scripts/kanto_region_blog.py
+
+      - name: Common site-information footer on all existing Kanto pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 .github/scripts/kanto_footer_sync.py

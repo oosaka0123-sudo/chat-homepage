@@ -1,0 +1,86 @@
+name: Okinawa tourism media allowlist test
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/okinawa-cloud-schedule.yml'
+      - '.github/workflows/okinawa-only-publish.yml'
+      - '.github/workflows/okinawa-tourism-media-test.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test exact Sunabe image allowlists without network or secrets
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import io
+          import json
+          import re
+          import tempfile
+          import textwrap
+          import zipfile
+          from pathlib import Path
+          
+          paths = [Path(".github/workflows/okinawa-cloud-schedule.yml"), Path(".github/workflows/okinawa-only-publish.yml")]
+          approved = {"media/sunabe-tourism-baba.webp":"d446da27c4fe7dc3a8904e05642a664a1120deb4c17b245664560e2739200caa","media/sunabe-tourism-mihama.webp":"044e29ed390e20004f387958830ec34154d3a9eae6b198ea5bf1984a9dc92a58","media/sunabe-tourism-sunset.webp":"5953b8ad1bd9426baf0577ee809ed802338de8186d3bc3dedb85e85d5f190a46"}
+          names = set(approved)
+          guide = "guides/sunabe/index.html"
+          html = b"".join(b'<img src="/' + n.encode() + b'">' for n in sorted(names))
+          payload = {n: ("test " + n).encode() for n in names}
+          fixtures = {n: hashlib.sha256(b).hexdigest() for n, b in payload.items()}
+          
+          def block(path):
+              s = path.read_text(encoding="utf-8")
+              matches = re.findall(r"(?m)^( +)# BEGIN approved Sunabe tourism illustrations[^\n]*\n([\s\S]*?)^\1# END approved Sunabe tourism illustrations$", s)
+              assert len(matches) == 1, path
+              source = textwrap.dedent(matches[0][1])
+              match = re.search(r"(?m)^tourism_media = (.+)$", source)
+              assert json.loads(match.group(1)) == approved, path
+              # Compile the real production block, with only the expected digests
+              # replaced by deterministic test fixtures. No external access.
+              compile(source, str(path), "exec")
+              source = source.replace(match.group(1), json.dumps(fixtures))
+              return compile(source, str(path), "exec")
+          
+          for idx, path in enumerate(paths):
+              code = block(path)
+              def run(data, want):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      for name, value in data.items():
+                          p = root / name
+                          p.parent.mkdir(parents=True, exist_ok=True)
+                          p.write_bytes(value)
+                      b = io.BytesIO()
+                      with zipfile.ZipFile(b, "w") as z:
+                          for n, v in data.items():
+                              z.writestr(n, v)
+                      with zipfile.ZipFile(b) as bundle:
+                          e = set()
+                          env = {"root":root,"bundle":bundle,"files":set(data),"actual":set(data),"expected":e,"public_files":e,"hashlib":hashlib}
+                          try:
+                              exec(code, env)
+                          except SystemExit:
+                              assert want is None, (path, "unexpected rejection", data.keys())
+                          else:
+                              assert want is not None and e == want, (path, "unexpected approval", e)
+              run({guide:b"legacy"}, set())
+              run({}, set())
+              run({guide:html, **payload}, names)
+              for name in names:
+                  missing = dict(payload); del missing[name]
+                  run({guide:html, **missing}, None)
+                  run({guide:html, **payload, name:b"bad"}, None)
+                  run({guide:html.replace(b'src="/' + name.encode() + b'"', b''), **payload}, None)
+              run(payload, None)
+              print("PASS:", path, "legacy, full set, partial, tampered, missing references")
+          publish = paths[1].read_text(encoding="utf-8")
+          assert 'files+=("media/sunabe-tourism-baba.webp" "media/sunabe-tourism-mihama.webp" "media/sunabe-tourism-sunset.webp")' in publish
+          print("PASS: all three exact production verification paths")
+          PY

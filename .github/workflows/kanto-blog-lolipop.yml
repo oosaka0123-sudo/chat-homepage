@@ -4,6 +4,8 @@ name: Kanto local blog and model page to Lolipop
 # button files they load (page-share.css/js) and their sitemap lines from the
 # newest successful Kanto Pages build of current main. Refuses to publish a page
 # that would load a same-site file missing on the live site.
+# Then copies the 「地域ブログ」 picture-card block of the same build into the nine
+# live spot pages and nine guide pages, just before their footer, replacing an older copy.
 # No remote deletes; backup, byte verification and restore on failure.
 on:
   pull_request:
@@ -12,6 +14,8 @@ on:
       - '.github/workflows/kanto-blog-lolipop.yml'
       - '.github/scripts/kanto_blog_sync.py'
       - '.github/scripts/test_kanto_blog_sync.py'
+      - '.github/scripts/kanto_region_blog.py'
+      - '.github/scripts/test_kanto_region_blog.py'
   schedule:
     - cron: '53 * * * *'
   workflow_dispatch:
@@ -29,7 +33,23 @@ jobs:
         with:
           persist-credentials: false
       - name: Offline tests (no network, no secrets)
-        run: python3 .github/scripts/test_kanto_blog_sync.py
+        run: |
+          python3 .github/scripts/test_kanto_blog_sync.py
+          python3 .github/scripts/test_kanto_region_blog.py
+
+  plan:
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read-only plan for region cards against the live pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/kanto_region_blog.py --plan-public
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -53,3 +73,12 @@ jobs:
           set -euo pipefail
           set +x
           python3 .github/scripts/kanto_blog_sync.py
+      - name: Region picture cards on spot and guide pages, with backup and verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 .github/scripts/kanto_region_blog.py

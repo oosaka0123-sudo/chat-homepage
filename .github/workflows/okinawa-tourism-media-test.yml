@@ -26,7 +26,7 @@ jobs:
           import textwrap
           import zipfile
           from pathlib import Path
-          
+
           paths = [Path(".github/workflows/okinawa-cloud-schedule.yml"), Path(".github/workflows/okinawa-only-publish.yml")]
           approved = {"media/sunabe-tourism-baba.webp":"d446da27c4fe7dc3a8904e05642a664a1120deb4c17b245664560e2739200caa","media/sunabe-tourism-mihama.webp":"044e29ed390e20004f387958830ec34154d3a9eae6b198ea5bf1984a9dc92a58","media/sunabe-tourism-sunset.webp":"5953b8ad1bd9426baf0577ee809ed802338de8186d3bc3dedb85e85d5f190a46"}
           names = set(approved)
@@ -34,7 +34,7 @@ jobs:
           html = b"".join(b'<img src="/' + n.encode() + b'">' for n in sorted(names))
           payload = {n: ("test " + n).encode() for n in names}
           fixtures = {n: hashlib.sha256(b).hexdigest() for n, b in payload.items()}
-          
+
           def block(path):
               s = path.read_text(encoding="utf-8")
               matches = re.findall(r"(?m)^( +)# BEGIN approved Sunabe tourism illustrations[^\n]*\n([\s\S]*?)^\1# END approved Sunabe tourism illustrations$", s)
@@ -47,7 +47,7 @@ jobs:
               compile(source, str(path), "exec")
               source = source.replace(match.group(1), json.dumps(fixtures))
               return compile(source, str(path), "exec")
-          
+
           for idx, path in enumerate(paths):
               code = block(path)
               def run(data, want):

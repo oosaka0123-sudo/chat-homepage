@@ -13,7 +13,7 @@ import kanto_blog_sync as sync
 import kanto_model_sync as model
 
 PAGES = ("index.html",) + tuple(f"{kind}/{slug}/index.html" for kind in ("spots", "guides") for slug in model.SLUGS) + tuple(f"{slug}/index.html" for slug in ("about", "contact", "privacy", "contact/thanks", "app"))
-LINKS = (("/blog/", "地域ブログ"), ("/about/", "サイト概要"), ("/model/", "モデル紹介"), ("/contact/", "お問い合わせ"), ("/privacy/", "プライバシー"))
+LINKS = (("/blog/", "地域ブログ"), ("/about/", "サイト概要"), ("/model/", "モデル紹介"), ("/contact/", "お問い合わせ"), ("/privacy/", "プライバシー"), ("/app/", "アプリとして追加"))
 FOOT = re.compile(r'<footer class="site-footer">.*?</footer>', re.S)
 NAV = re.compile(r'<nav class="trust-links" aria-label="サイト情報">.*?</nav>', re.S)
 LINK = re.compile(r'<a href="([^"]+)">([^<]+)</a>')
@@ -40,7 +40,8 @@ def nav_of(rel, raw):
     resolved = tuple((urljoin(base, href), label) for href, label in links)
     expected = tuple((urljoin(sync.BASE, href), label) for href, label in LINKS)
     # Known old navigation lacks only the model; reject other unreviewed changes.
-    need(resolved in (expected, expected[:2] + expected[3:]), "Unexpected site-info links: " + rel)
+    legacy = expected[:2] + expected[3:]
+    need(resolved in (expected, legacy, expected[:-1], legacy[:-1]), "Unexpected site-info links: " + rel)
     return page, start, end, resolved
 
 
@@ -69,12 +70,13 @@ def self_test():
         return ('<main>本文</main><footer class="site-footer"><p>既存</p>'
                 '<nav class="trust-links" aria-label="サイト情報">' +
                 ''.join(f'<a href="{href}">{label}</a>' for href,label in links) +
-                '</nav><a href="/app/">アプリとして追加</a></footer>').encode()
+                '</nav><p>既存の別導線</p></footer>').encode()
     nav = canonical(fixture(LINKS))
     for rel in PAGES:
-        old = fixture(LINKS[:2] + LINKS[3:])
-        new = patch(rel, old, nav)
-        assert new == fixture(LINKS) and patch(rel, new, nav) == new
+        for old_links in (LINKS[:2] + LINKS[3:], LINKS[:-1], LINKS[:2] + LINKS[3:-1]):
+            old = fixture(old_links)
+            new = patch(rel, old, nav)
+            assert new == fixture(LINKS) and patch(rel, new, nav) == new
     for bad in (None, b'<main>x</main>', fixture(LINKS)+fixture(LINKS), fixture(LINKS+(("/other/","other"),))):
         try:
             patch("index.html", bad, nav)
@@ -95,7 +97,7 @@ def main():
         return
     with model.source_artifact(run) as archive:
         nav = canonical(model.extract_member(archive, "index.html"))
-    need(sync.public_exists("model/"), "Model page must be live before linking")
+    need(sync.public_exists("model/") and sync.public_exists("app/"), "Model and app pages must be live before linking")
     fetch = lambda rel: sync.public(rel, allowed)
     if sys.argv[1:] == ["--plan-public"]:
         before = {rel: fetch(rel) for rel in PAGES}

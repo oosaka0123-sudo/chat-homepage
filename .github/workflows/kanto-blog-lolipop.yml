@@ -1,7 +1,9 @@
 name: Kanto local blog and model page to Lolipop
 
-# Publishes https://kanto.rss7.net/blog/ (daily local posts), /model/ and their
-# sitemap lines from the newest successful Kanto Pages build of current main.
+# Publishes https://kanto.rss7.net/blog/ (daily local posts), /model/, the share
+# button files they load (page-share.css/js) and their sitemap lines from the
+# newest successful Kanto Pages build of current main. Refuses to publish a page
+# that would load a same-site file missing on the live site.
 # No remote deletes; backup, byte verification and restore on failure.
 on:
   pull_request:

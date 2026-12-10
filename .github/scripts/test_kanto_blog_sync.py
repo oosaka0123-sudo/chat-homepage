@@ -31,6 +31,8 @@ def source(slugs):
     files = {s.BLOG_INDEX: page(B + "blog/"), s.MODEL_PAGE: page(B + "model/")}
     for rel in s.MODEL_PHOTOS:
         files[rel] = JPEG
+    for rel in s.SHARE_ASSETS:
+        files[rel] = b"/* share */\n"
     for slug in slugs:
         files[f"blog/{slug}/index.html"] = post(slug)
     files[s.SITEMAP] = sitemap(LIVE_BASE + [B + "model/", B + "blog/"] + [B + f"blog/{x}/" for x in slugs])
@@ -85,6 +87,11 @@ def test_validate():
     rejected(s.validate_source, bad)
     bad = dict(files); del bad[s.MODEL_PAGE]
     rejected(s.validate_source, bad)
+    bad = dict(files); del bad["page-share.css"]
+    rejected(s.validate_source, bad)
+    bad = dict(files); bad["page-share.js"] = b"<!doctype html>404"
+    rejected(s.validate_source, bad)
+    assert s.managed_rel("page-share.css") and not s.managed_rel("styles.css")
     assert not s.managed_rel("index.html") and not s.managed_rel("spots/kugenuma/index.html")
     assert not s.managed_rel("blog/../index.html") and not s.managed_rel("data/index.json")
     print("PASS: source validation and allowlist")
@@ -99,7 +106,7 @@ def test_sitemap_and_plan():
     out2 = s.patch_sitemap(out, [B + f"blog/{b}/", B + f"blog/{a}/"])
     assert s.sitemap_urls(out2)[:len(LIVE_BASE)] == LIVE_BASE
     stage = s.plan(source([a, b]), [B + f"blog/{b}/", B + f"blog/{a}/"], out)
-    assert set(stage) == {s.BLOG_INDEX, s.MODEL_PAGE, s.SITEMAP, *s.MODEL_PHOTOS,
+    assert set(stage) == {s.BLOG_INDEX, s.MODEL_PAGE, s.SITEMAP, *s.MODEL_PHOTOS, *s.SHARE_ASSETS,
                           f"blog/{a}/index.html", f"blog/{b}/index.html"}
     # A post removed from the source is replaced by a noindex page, not deleted.
     live3 = s.patch_sitemap(live, [B + f"blog/{x}/" for x in (a, b, c)])
@@ -109,9 +116,25 @@ def test_sitemap_and_plan():
     many = s.patch_sitemap(live, [B + f"blog/2026-12-0{i}-p/" for i in range(1, 6)])
     rejected(s.plan, source([]), [], many)
     rejected(s.patch_sitemap, b"<urlset></urlset>", [])
-    assert s.upload_order([s.SITEMAP, s.BLOG_INDEX, "blog/x/index.html"]) == \
-        ["blog/x/index.html", s.BLOG_INDEX, s.SITEMAP]
+    assert s.upload_order([s.SITEMAP, s.BLOG_INDEX, "blog/x/index.html", "page-share.js"]) == \
+        ["page-share.js", "blog/x/index.html", s.BLOG_INDEX, s.SITEMAP]
     print("PASS: sitemap patch keeps other lines, withdrawal limit, upload order")
+
+
+def test_assets():
+    html = ('<link rel="canonical" href="https://kanto.rss7.net/blog/x/">'
+            '<link rel="stylesheet" href="../../styles.css?v=1"><link rel="stylesheet" href="/page-share.css?v=2">'
+            '<link rel="preconnect" href="https://fonts.example/"><script src="/page-share.js?v=3"></script>'
+            '<img src="/media/model-sea.jpg" alt=""><a href="/about/">x</a>')
+    assert s.local_assets("blog/x/index.html", html) == {
+        "styles.css", "page-share.css", "page-share.js", "media/model-sea.jpg"}
+    rejected(s.local_assets, "blog/index.html", '<script src="../../../etc/x.js"></script>')
+    stage = {"blog/x/index.html": html.encode(), "page-share.css": b"/**/"}
+    live = {"styles.css", "media/model-sea.jpg"}
+    assert s.missing_assets(stage, live.__contains__) == ["page-share.js"]
+    stage["page-share.js"] = b"/**/"
+    assert s.missing_assets(stage, live.__contains__) == []
+    print("PASS: every same-site asset of a published page is staged or already live")
 
 
 def test_transaction():
@@ -164,6 +187,7 @@ def test_select():
 def run():
     test_validate()
     test_sitemap_and_plan()
+    test_assets()
     test_transaction()
     test_select()
 

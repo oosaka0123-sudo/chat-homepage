@@ -1,0 +1,48 @@
+/* 九州サーファーKS 地域ブログ。.klb- で始まるクラスだけを使い、サイト共通の見た目には触れない。 */
+.klb{max-width:56rem;margin:0 auto;padding:1rem 1rem 2rem;box-sizing:border-box;color:var(--text,#f4efe6)}
+.klb *,.klb-block *{box-sizing:border-box}
+.klb a,.klb-block a{color:#b5e7ff}
+.klb-crumbs{font-size:.8125rem;color:var(--muted,#8fb5c4);margin:.25rem 0 1rem}
+.klb-crumbs a{color:var(--muted,#8fb5c4)}
+.klb-hero h1,.klb-article h1{font-size:clamp(1.45rem,5.4vw,2.1rem);line-height:1.35;margin:.25rem 0 .75rem}
+.klb-kicker{margin:0;color:var(--wave,#f45d43);font-size:.75rem;letter-spacing:.14em;font-weight:700}
+.klb-hero p,.klb-article p{line-height:1.85;margin:0 0 1rem}
+.klb-filters{display:flex;gap:.5rem;overflow-x:auto;padding:.25rem 0 .75rem;margin:0 -1rem;padding-left:1rem;padding-right:1rem;scrollbar-width:none}
+.klb-filters::-webkit-scrollbar{display:none}
+.klb-filter{flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;padding:0 .9rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:999px;color:var(--text,#f4efe6)!important;text-decoration:none;font-size:.875rem;background:var(--panel,#0a2937)}
+.klb-filter[aria-pressed="true"]{background:var(--wave,#f45d43);border-color:var(--wave,#f45d43);color:#fff!important;font-weight:700}
+.klb-status{min-height:1.2em;margin:0 0 .5rem;font-size:.8125rem;color:var(--muted,#8fb5c4)}
+.klb-list{list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))}
+.klb-item[hidden]{display:none}
+.klb-card{display:flex;flex-direction:column;height:100%;background:var(--panel,#0a2937);border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.875rem;overflow:hidden;text-decoration:none;color:var(--text,#f4efe6)!important}
+.klb-card img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;background:#0f3546}
+.klb-card-body{display:flex;flex-direction:column;gap:.4rem;padding:.85rem .95rem 1rem}
+.klb-card-title{margin:0;font-size:1.02rem;line-height:1.5}
+.klb-desc{font-size:.85rem;line-height:1.65;color:var(--muted,#8fb5c4)}
+.klb-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;font-size:.75rem;color:var(--muted,#8fb5c4);margin:0}
+.klb-tag{color:#ffd0c6!important;font-weight:700;text-decoration:none}
+.klb-cat{padding:.05rem .5rem;border-radius:999px;background:rgba(45,114,129,.45);color:#dff3f8}
+.klb-empty,.klb-note{font-size:.8125rem;line-height:1.75;color:var(--muted,#8fb5c4)}
+.klb-note{margin:1.25rem 0;padding:.75rem .9rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem}
+.klb-figure{margin:0 0 1rem}
+.klb-figure img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:.875rem;background:#0f3546}
+.klb-article h2{font-size:1.15rem;line-height:1.5;margin:1.75rem 0 .6rem;padding-left:.6rem;border-left:4px solid var(--wave,#f45d43)}
+.klb-lead p{font-size:1.02rem}
+.klb-facts{display:grid;gap:0;margin:1rem 0;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;overflow:hidden}
+.klb-facts div{display:grid;grid-template-columns:7rem 1fr;gap:.75rem;padding:.6rem .8rem;border-top:1px solid var(--line,rgba(172,207,222,.22))}
+.klb-facts div:first-child{border-top:0}
+.klb-facts dt{color:var(--muted,#8fb5c4);font-size:.8125rem}
+.klb-facts dd{margin:0;line-height:1.6}
+.klb-sources ol{padding-left:1.25rem;line-height:1.7;font-size:.875rem}
+.klb-sources li{margin:.35rem 0;overflow-wrap:anywhere}
+.klb-sources span{color:var(--muted,#8fb5c4)}
+.klb-spot-links{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.25rem 0}
+.klb-spot-links a,.klb-more{display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;text-decoration:none;background:var(--panel,#0a2937)}
+.klb-related h2{font-size:1.1rem;margin:2rem 0 .75rem}
+.klb-back{margin:1.5rem 0 0}
+.klb-block{max-width:56rem;margin:1.5rem auto;padding:1rem;color:var(--text,#f4efe6)}
+.klb-block h2{margin:0 0 .35rem;font-size:1.15rem}
+.klb-block-lead{margin:0 0 .85rem;font-size:.85rem;color:var(--muted,#8fb5c4);line-height:1.7}
+.klb-block-list:empty{display:none}
+.klb-block .klb-more{margin-top:1rem}
+@media (max-width:40rem){.klb-list{grid-template-columns:1fr}.klb-facts div{grid-template-columns:5.5rem 1fr}}

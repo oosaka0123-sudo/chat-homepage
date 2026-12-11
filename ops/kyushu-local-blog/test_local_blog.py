@@ -202,6 +202,20 @@ def test_asset_check():
     patched, _ = publish.patch_page("spots/keya/index.html", FAKE_PAGE.encode(), CFG, lb.asset_version(files["local-blog/local-blog.css"], files["local-blog/local-blog.js"]))
     ok("local-blog/local-blog.css" in publish.same_site_refs(patched), "the cards block loads the blog CSS")
     ok(publish.missing_refs({"spots/keya/index.html": patched}, {}, lambda p: p in live), "cards need the blog files to be uploaded or live")
+    # Over FTPS there is one connection, so the live check must run one file at a time.
+    import threading, time as _time
+    busy = {"now": 0, "most": 0}
+    guard = threading.Lock()
+    def one_at_a_time(p):
+        with guard:
+            busy["now"] += 1
+            busy["most"] = max(busy["most"], busy["now"])
+        _time.sleep(0.01)
+        with guard:
+            busy["now"] -= 1
+        return p in live
+    publish.missing_refs({"spots/keya/index.html": patched}, {}, one_at_a_time, workers=1)
+    ok(busy["most"] == 1, "the FTPS live check never runs two lookups at once")
 
 
 def test_publish_scope():

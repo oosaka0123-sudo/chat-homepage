@@ -1,0 +1,19 @@
+# このファイルは専用ブランチ kyushu-local-blog の .github/workflows/ に置く（main には置かない）。
+# 記事の push を受けて、main の Kyushu local blog ワークフロー（検査→画像→公開→本番配信）を起動する。
+name: Kyushu local blog content push
+on:
+  push:
+    branches: [kyushu-local-blog]
+    paths: ['content/local-blog/posts/**']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the checks and publishing from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run kyushu-local-blog.yml --repo "$GITHUB_REPOSITORY" --ref main

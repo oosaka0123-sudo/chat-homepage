@@ -41,7 +41,21 @@ def nav_of(rel, raw):
     expected = tuple((urljoin(sync.BASE, href), label) for href, label in LINKS)
     # Known old navigation lacks only the model; reject other unreviewed changes.
     legacy = expected[:2] + expected[3:]
-    need(resolved in (expected, legacy, expected[:-1], legacy[:-1]), "Unexpected site-info links: " + rel)
+    valid = resolved in (expected, legacy, expected[:-1], legacy[:-1])
+    if not valid and rel in ("contact/thanks/index.html", "app/index.html"):
+        # Older utility pages predate the blog/model/app navigation. Accept only
+        # known same-site links and labels, even if a legacy relative URL has
+        # one incorrect directory level. Never accept unknown or external links.
+        by_label = {label: href for href, label in LINKS}
+        labels = [label for _, label in links]
+        valid = (bool(labels) and len(set(labels)) == len(labels)
+                 and {"サイト概要", "プライバシー"}.issubset(labels)
+                 and all(label in by_label and
+                         href in (by_label[label], by_label[label][1:],
+                                  "../" + by_label[label][1:],
+                                  "../../" + by_label[label][1:])
+                         for href, label in links))
+    need(valid, "Unexpected site-info links: " + rel + " " + repr(links))
     return page, start, end, resolved
 
 
@@ -77,6 +91,8 @@ def self_test():
             old = fixture(old_links)
             new = patch(rel, old, nav)
             assert new == fixture(LINKS) and patch(rel, new, nav) == new
+    utility = fixture((("../about/", "サイト概要"), ("../privacy/", "プライバシー")))
+    assert patch("contact/thanks/index.html", utility, nav) == fixture(LINKS)
     for bad in (None, b'<main>x</main>', fixture(LINKS)+fixture(LINKS), fixture(LINKS+(("/other/","other"),))):
         try:
             patch("index.html", bad, nav)

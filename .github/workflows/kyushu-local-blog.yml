@@ -46,7 +46,7 @@ jobs:
         id: content
         run: |
           set -euo pipefail
-          if git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY.git" "$CONTENT_BRANCH" >/dev/null; then
+          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$CONTENT_BRANCH" >/dev/null; then
             git clone --quiet --depth 1 --branch "$CONTENT_BRANCH" "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/content"
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
@@ -179,7 +179,7 @@ jobs:
       - name: Read the content branch (with today's image, if any)
         run: |
           set -euo pipefail
-          if git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY.git" "$CONTENT_BRANCH" >/dev/null; then
+          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$CONTENT_BRANCH" >/dev/null; then
             git clone --quiet --depth 1 --branch "$CONTENT_BRANCH" "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/content"
           else
             mkdir -p "$RUNNER_TEMP/content/content/local-blog/posts"

@@ -89,6 +89,18 @@ jobs:
                       if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
                           raise SystemExit(f"Unapproved Sunabe guide media: {name}")
                   public_files |= set(guide_media)
+              # BEGIN approved Sunabe tourism illustrations (exact paths and hashes)
+              tourism_media = {"media/sunabe-tourism-baba.webp":"d446da27c4fe7dc3a8904e05642a664a1120deb4c17b245664560e2739200caa","media/sunabe-tourism-mihama.webp":"044e29ed390e20004f387958830ec34154d3a9eae6b198ea5bf1984a9dc92a58","media/sunabe-tourism-sunset.webp":"5953b8ad1bd9426baf0577ee809ed802338de8186d3bc3dedb85e85d5f190a46"}
+              tourism_guide = bundle.read("guides/sunabe/index.html") if "guides/sunabe/index.html" in files else b""
+              tourism_refs = {name for name in tourism_media if (b'src="/' + name.encode() + b'"') in tourism_guide}
+              if tourism_refs or files & set(tourism_media):
+                  if tourism_refs != set(tourism_media):
+                      raise SystemExit("Incomplete Sunabe tourism illustrations")
+                  for name, digest in tourism_media.items():
+                      if name not in files or hashlib.sha256(bundle.read(name)).hexdigest() != digest:
+                          raise SystemExit(f"Unapproved Sunabe tourism illustration: {name}")
+                  public_files |= set(tourism_media)
+              # END approved Sunabe tourism illustrations
               # Accept legacy archives for compatibility; wave publishing never writes blog files.
               blog = {"blog/index.html", "blog/2026-12-06/index.html"}
               if files & blog:
@@ -266,6 +278,9 @@ jobs:
           fi
           if [ -f okinawa-public/guides/sunabe/index.html ]; then
             files+=("guides/sunabe/index.html")
+          fi
+          if [ -f okinawa-public/media/sunabe-tourism-baba.webp ]; then
+            files+=("media/sunabe-tourism-baba.webp" "media/sunabe-tourism-mihama.webp" "media/sunabe-tourism-sunset.webp")
           fi
           if [ -f okinawa-public/writer/index.html ]; then
             files+=("writer/index.html" media/madoka-01.jpg media/madoka-04.jpg media/madoka-05.jpg media/madoka-06.jpg)

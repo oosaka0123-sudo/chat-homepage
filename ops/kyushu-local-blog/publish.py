@@ -166,7 +166,13 @@ def same_site_refs(html_bytes: bytes) -> set[str]:
     return refs
 
 
-def missing_refs(pages: dict[str, bytes], uploads: dict[str, bytes], live_exists) -> dict[str, list[str]]:
+def missing_refs(pages: dict[str, bytes], uploads: dict[str, bytes], live_exists,
+                 workers: int = 6) -> dict[str, list[str]]:
+    """Same-site files the pages load that are neither uploaded now nor live.
+
+    workers must be 1 when live_exists uses the single FTPS connection:
+    one FTP control connection cannot carry several commands at once.
+    """
     wanted: dict[str, set[str]] = {}
     for page, raw in pages.items():
         if page.endswith(".html"):
@@ -174,10 +180,14 @@ def missing_refs(pages: dict[str, bytes], uploads: dict[str, bytes], live_exists
                 wanted.setdefault(ref, set()).add(page)
     missing = {}
     unknown = sorted(r for r in wanted if r not in uploads)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        for ref, ok in zip(unknown, pool.map(live_exists, unknown)):
-            if not ok:
-                missing[ref] = sorted(wanted[ref])
+    if workers <= 1:
+        results = [live_exists(r) for r in unknown]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(live_exists, unknown))
+    for ref, ok in zip(unknown, results):
+        if not ok:
+            missing[ref] = sorted(wanted[ref])
     return missing
 
 
@@ -378,7 +388,8 @@ def run(mode: str, build_dir: Path) -> int:
         found = remote.entries(str(p.parent))
         return bool(found and p.name in found and found[p.name].get("type") == "file")
 
-    missing = missing_refs({**files, **patched}, files, lambda p: live_exists(p))
+    # One FTPS connection: check the files one at a time.
+    missing = missing_refs({**files, **patched}, files, live_exists, workers=1)
     if missing:
         for ref, pages in sorted(missing.items()):
             log(f"::error::missing on the live site: /{ref} (used by {', '.join(pages[:3])})")

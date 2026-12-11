@@ -476,7 +476,7 @@ def _footer() -> str:
     return ('<footer class="site-footer"><div class="footer-spot-nav"><strong>九州13ポイント</strong><nav class="footer-spot-grid">' + grid +
             '</nav></div><nav class="legal"><a href="/guide/">サーフガイド</a><a href="/local-blog/" data-ks-local-blog-legal>地域ブログ</a>'
             '<a href="/about/">サイト概要</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a>'
-            '<a href="/app/">アプリとして追加</a></nav><span>KYUSHU SURFER KS · 開発プレビュー</span></footer>')
+            '<a href="/app/">アプリとして追加</a></nav><span>KYUSHU SURFER KS</span></footer>')
 
 
 SHARE = ('<div class="ks-share" data-share><button class="ks-share-button" type="button" data-share-button><svg aria-hidden="true" width="16" '

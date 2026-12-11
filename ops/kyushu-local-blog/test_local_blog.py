@@ -180,9 +180,12 @@ def test_patch_pages():
     plain = FAKE_PAGE.replace('<details class="menu"><summary>☰ メニュー</summary><nav aria-label="ポイント一覧"><a href="/guide/">サーフガイド</a><a href="/spots/kizakihama/">木崎浜</a></nav></details>', "")
     out, notes = publish.patch_page("about/index.html", plain.encode(), CFG, v)
     ok(any("menu" in n for n in notes) and publish.LEGAL_LINK in out.decode(), "a page without a menu still gets the footer link")
+    indexed = FAKE_PAGE.replace("noindex,nofollow", "index,follow")
+    out, _ = publish.patch_page("spots/keya/index.html", indexed.encode(), CFG, v)
+    ok('content="index,follow"' in out.decode() and publish.strip(out.decode()) == indexed, "a search-visible page keeps its robots setting")
     try:
-        publish.patch_page("about/index.html", FAKE_PAGE.replace("noindex,nofollow", "index").encode(), CFG, v)
-        ok(False, "an indexable page must not be patched")
+        publish.patch_page("about/index.html", FAKE_PAGE.replace("</head>", "</head></head>").encode(), CFG, v)
+        ok(False, "a page with odd markup must not be patched")
     except publish.Stop:
         pass
 

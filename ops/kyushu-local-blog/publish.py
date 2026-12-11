@@ -81,7 +81,7 @@ def public(path: str, allow_missing: bool = False):
                 check(len(raw) <= 3_000_000, "Oversized HTTPS response: " + path)
                 return raw
         except HTTPError as exc:
-            if exc.code in (403, 404, 410) and allow_missing:
+            if exc.code in (403, 404, 410, 500) and allow_missing:  # the site answers 500 for a missing file
                 return None
             if exc.code < 500 or attempt == 2:
                 raise
@@ -123,7 +123,7 @@ def patch_page(path: str, raw: bytes, cfg: dict, version: str) -> tuple[bytes, l
     notes = []
     text = raw.decode("utf-8")
     base = strip(text)
-    check(NOINDEX in base and base.count("</head>") == 1, "Unexpected page markup: " + path)
+    check(base.count("</head>") == 1 and base.count("<body") == 1, "Unexpected page markup: " + path)
     out, ok = _add_link(base, MENU_RE, MENU_LINK)
     if not ok:
         notes.append(f"{path}: no menu found, menu link not added")

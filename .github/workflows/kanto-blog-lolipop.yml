@@ -77,7 +77,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     # Same lock as every other Kanto Lolipop publisher. Never race on shared files.
     concurrency:
       group: kanto-best9-lolipop-production
@@ -123,4 +123,4 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          python3 .github/scripts/kanto_share_sync.py
+          python3 -u .github/scripts/kanto_share_sync.py

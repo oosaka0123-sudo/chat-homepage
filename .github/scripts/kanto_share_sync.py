@@ -239,9 +239,9 @@ def main():
     assets_gate(build_assets, live_assets, next(iter(parts.values()))[0])
     print("PASS: live /page-share.css and /page-share.js match the build")
     fetch = lambda rel: sync.public(rel, allowed)
-    if sys.argv[1:] == ["--plan-public"]:
-        before = {rel: fetch(rel) for rel in PAGES}
-    else:
+    before = {rel: fetch(rel) for rel in PAGES}
+    if sys.argv[1:] != ["--plan-public"] and any(patch(rel, before[rel], parts[rel])[0] != before[rel] for rel in PAGES):
+        # Only open FTPS (slow) when a page still needs the controls; the backup comes from the server itself.
         need(model.FTP_USER and model.FTP_PASSWORD, "FTPS secrets required")
         with sync.Store(allowed) as store:
             before = sync.snapshot(store, PAGES, fetch)

@@ -67,6 +67,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/kanto_footer_sync.py --plan-public
       - name: Read-only share controls plan
+        # Shown even when an earlier read-only plan stops (e.g. a post that is not live yet).
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/kanto_share_sync.py --plan-public

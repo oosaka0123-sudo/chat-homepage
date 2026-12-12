@@ -6,6 +6,9 @@ name: Kanto local blog and model page to Lolipop
 # that would load a same-site file missing on the live site.
 # Then copies the 「地域ブログ」 picture-card block of the same build into the nine
 # live spot pages and nine guide pages, just before their footer, replacing an older copy.
+# Then copies the page share controls (header mark, footer SHARE row, and the two head
+# tags for page-share.css/js) of the same build into 23 existing live pages, only when the
+# live share files are the build's own (otherwise no page changes).
 # No remote deletes; backup, byte verification and restore on failure.
 on:
   pull_request:
@@ -17,6 +20,8 @@ on:
       - '.github/scripts/kanto_region_blog.py'
       - '.github/scripts/test_kanto_region_blog.py'
       - '.github/scripts/kanto_footer_sync.py'
+      - '.github/scripts/kanto_share_sync.py'
+      - '.github/scripts/test_kanto_share_sync.py'
   schedule:
     - cron: '53 * * * *'
     # Extra early-morning JST syncs (01:23, 03:23, 05:23, 07:23) so a local blog post held for today
@@ -42,6 +47,7 @@ jobs:
           python3 .github/scripts/test_kanto_blog_sync.py
           python3 .github/scripts/test_kanto_region_blog.py
           python3 .github/scripts/kanto_footer_sync.py --self-test
+          python3 .github/scripts/kanto_share_sync.py --self-test
 
   plan:
     if: github.event_name == 'pull_request'
@@ -60,6 +66,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/kanto_footer_sync.py --plan-public
+      - name: Read-only share controls plan
+        # Shown even when an earlier read-only plan stops (e.g. a post that is not live yet).
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/kanto_share_sync.py --plan-public
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -102,3 +114,13 @@ jobs:
           set -euo pipefail
           set +x
           python3 .github/scripts/kanto_footer_sync.py
+
+      - name: Page share controls on existing Kanto pages, with backup and verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          python3 .github/scripts/kanto_share_sync.py

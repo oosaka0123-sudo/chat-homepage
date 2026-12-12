@@ -28,6 +28,13 @@ on:
     # reaches kanto.rss7.net on its date even when GitHub skips hourly runs. Kept away from the
     # best9 research times; same job, nothing else changes.
     - cron: '23 16,18,20,22 * * *'
+  # GitHub skipped every scheduled run above on the night of 2026-12-12, so a post held for
+  # 12/13 never reached the live site. The model JSON publisher in this repo does run (it is
+  # started on demand several times a night), so also run right after each of its main-branch
+  # runs. Same lock, so the two never overlap; the sync only rewrites what changed.
+  workflow_run:
+    workflows: ['Kanto BEST9 100-char articles and model JSON to Lolipop']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -74,7 +81,11 @@ jobs:
         run: python3 .github/scripts/kanto_share_sync.py --plan-public
 
   publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion != 'cancelled'))
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20

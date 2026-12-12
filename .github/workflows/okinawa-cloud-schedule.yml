@@ -278,6 +278,25 @@ jobs:
               expected.add(guide)
           elif url in (root / "sitemap.xml").read_bytes():
               raise SystemExit("Sunabe guide missing from bundle")
+          # Basic regional guides are an all-or-none optional group for legacy bundles.
+          regional = {f"guides/{s}/index.html" for s in spots if s != "sunabe"}
+          if actual & regional:
+              if not regional <= actual:
+                  raise SystemExit("Incomplete regional guide group")
+              for s in spots:
+                  if s == "sunabe": continue
+                  path = f"guides/{s}/index.html"
+                  url = f"https://okinawa.rss7.net/guides/{s}/".encode()
+                  content = (root / path).read_bytes()
+                  if b'rel="canonical" href="' + url + b'"' not in content or b'content="index,follow"' not in content or f"https://okinawa.rss7.net/spots/{s}/".encode() not in content:
+                      raise SystemExit(f"Invalid regional guide: {s}")
+                  if b'data-place-id=' in content or b'id="guide-places-ui" data-key=""' not in content:
+                      raise SystemExit(f"Unexpected regional Places configuration: {s}")
+                  if url not in (root / "sitemap.xml").read_bytes() or f"guides/{s}/".encode() not in (root / f"spots/{s}/index.html").read_bytes():
+                      raise SystemExit(f"Regional guide is not linked: {s}")
+              expected |= regional
+          elif any(f"https://okinawa.rss7.net/guides/{s}/".encode() in (root / "sitemap.xml").read_bytes() for s in spots if s != "sunabe"):
+              raise SystemExit("Regional guide group missing from bundle")
           # Reviewed optional writer/model profile page with exact photos; older rollback bundles remain valid.
           writer = "writer/index.html"
           writer_media = {"media/madoka-01.jpg":"8bf2767ffc21ca0cae5fb7598966d8b426a344d79cbdd3bfc920611f62373281","media/madoka-04.jpg":"1b7b27df0eea7fda1be3e5e7fb271ab0244800a218b51b9555d7ae21718527f9","media/madoka-05.jpg":"ad675bde2f7d389a7b1afaf88491ba590f7d68f6ff657ce4e67525d56575f119","media/madoka-06.jpg":"fb217f901a432b3923d4d8fb54077b69352e7de0c968739f08de3fc6c4a82f55"}

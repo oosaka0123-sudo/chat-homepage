@@ -1,9 +1,11 @@
 {
   "2026-12-12": {
     "post": "2026-12-12-horikawa-canal-illumination",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
-    "tier": "flex"
+    "tier": "flex",
+    "note": "ok",
+    "input": "svg"
   }
 }

@@ -19,6 +19,10 @@ on:
       - '.github/scripts/kanto_footer_sync.py'
   schedule:
     - cron: '53 * * * *'
+    # Extra early-morning JST syncs (01:23, 03:23, 05:23, 07:23) so a local blog post held for today
+    # reaches kanto.rss7.net on its date even when GitHub skips hourly runs. Kept away from the
+    # best9 research times; same job, nothing else changes.
+    - cron: '23 16,18,20,22 * * *'
   workflow_dispatch:
 
 permissions:

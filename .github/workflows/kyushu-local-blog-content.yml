@@ -1,5 +1,7 @@
 # このファイルは専用ブランチ kyushu-local-blog の .github/workflows/ に置く（main には置かない）。
 # 記事の push を受けて、main の Kyushu local blog ワークフロー（検査→画像→公開→本番配信）を起動する。
+# GitHub の定時実行（12:01）は抜けることがあるので頼らない。12:00 JST より前の push なら、
+# 12:00 を過ぎるまで待ってから起動する（今日の記事は 12:00 までは公開されないため）。
 name: Kyushu local blog content push
 on:
   push:
@@ -8,11 +10,25 @@ on:
 permissions:
   actions: write
   contents: read
+concurrency:
+  group: kyushu-local-blog-content-push
+  cancel-in-progress: false
 jobs:
   dispatch:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 200
     steps:
+      - name: Wait until 12:00 JST when pushed in the morning
+        run: |
+          now=$(date +%s)
+          noon=$(TZ=Asia/Tokyo date -d "$(TZ=Asia/Tokyo date +%F) 12:00:30" +%s)
+          wait=$((noon - now))
+          if [ "$wait" -gt 0 ] && [ "$wait" -le 10800 ]; then
+            echo "Pushed before 12:00 JST; waiting ${wait}s so today's post is visible when publishing."
+            sleep "$wait"
+          else
+            echo "No wait needed."
+          fi
       - name: Start the checks and publishing from main
         env:
           GH_TOKEN: ${{ github.token }}

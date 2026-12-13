@@ -271,3 +271,5 @@ section{position:relative;padding:88px 0}
   .reveal{opacity:1;transform:none;transition:none}
   *{animation:none!important;transition:none!important}
 }
+.pr-form__paused{margin:0 0 16px;padding:12px 16px;border:1px solid currentColor;border-radius:8px;font-weight:700;text-align:center}
+.pr-form__submit[disabled]{opacity:.55;cursor:not-allowed}

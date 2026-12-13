@@ -1,2 +1,5 @@
 tools/node_modules/
 tools/reports/
+site/form/config.php
+site/form/data/*
+!site/form/data/.htaccess

@@ -45,6 +45,20 @@ jobs:
           npx playwright install --with-deps chromium
           sudo apt-get install -y -qq ffmpeg >/dev/null
 
+      - name: PHP syntax (form)
+        run: |
+          set -euo pipefail
+          for f in $(find ../site -name '*.php'); do php -l "$f"; done
+
+      - name: Mail sender DNS (SPF/DMARC, information only)
+        continue-on-error: true
+        run: |
+          for n in photo-reel.rss7.net rss7.net _dmarc.photo-reel.rss7.net _dmarc.rss7.net; do
+            echo "== $n TXT: $(dig +short TXT "$n" | tr '\n' ' ')"
+          done
+          echo "== photo-reel.rss7.net MX: $(dig +short MX photo-reel.rss7.net | tr '\n' ' ')"
+          echo "== rss7.net MX: $(dig +short MX rss7.net | tr '\n' ' ')"
+
       - name: 1. HTML validation
         run: npm run html
 

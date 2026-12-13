@@ -1,0 +1,68 @@
+name: PHOTO REEL checks
+
+on:
+  pull_request:
+    paths:
+      - 'photo-reel/**'
+      - '.github/workflows/photo-reel-*.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'photo-reel/**'
+      - '.github/workflows/photo-reel-*.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: photo-reel-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: photo-reel/tools
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: photo-reel/tools/package-lock.json
+
+      - name: Install check tools
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+
+      - name: 1. HTML validation
+        run: npm run html
+
+      - name: 2. Links, head tags, images and video files
+        run: python3 check_static.py ../site --external --report reports/static.json
+
+      - name: 3. Mobile widths (320-430px)
+        if: always()
+        run: npm run mobile
+
+      - name: 4. Lighthouse mobile
+        if: always()
+        run: npm run lighthouse
+
+      - name: Upload screenshots and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: photo-reel-reports
+          path: photo-reel/tools/reports/
+          retention-days: 14

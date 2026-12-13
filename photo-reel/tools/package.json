@@ -1,0 +1,16 @@
+{
+  "name": "photo-reel-checks",
+  "private": true,
+  "description": "PHOTO REEL site checks: HTML validation, mobile widths, Lighthouse",
+  "scripts": {
+    "html": "html-validate --config .htmlvalidate.json \"../site/**/*.html\"",
+    "static": "python3 check_static.py ../site",
+    "mobile": "node check_mobile.mjs ../site",
+    "lighthouse": "node check_lighthouse.mjs ../site"
+  },
+  "devDependencies": {
+    "html-validate": "11.28.0",
+    "lighthouse": "13.8.0",
+    "playwright": "1.66.0"
+  }
+}

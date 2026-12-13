@@ -4,7 +4,9 @@
   python3 -E publish.py publish BUILD_DIR   本番へ書く（FTPS、CONFIRM_KYUSHU=kyushu.rss7.net が必要）
 
 書くのは次だけ:
-  - local-blog/ 以下（一覧・記事・posts.json・CSS・JS・SVG・WebP）
+  - local-blog/ 以下（一覧・記事・posts.json・CSS・JS・SVG・WebP）。ページは検索に出す（index,follow）
+  - robots.txt に「Allow: /local-blog/」の1行、sitemap.xml に地域ブログのURLの目印つきブロック。
+    外すと元のファイルと1バイトも違わないことを確かめる。ほかの行・ほかのページの検索設定は変えない
   - 既存ページ33枚への3か所の追記（メニューの「地域ブログ」、フッターの「地域ブログ」、
     地点・ガイドページのフッター手前のカード欄）。追記は目印つきで、外すと元のページと1バイトも違わないことを確かめる。
 削除はしない。書く前に元のファイルをバックアップし、途中で失敗したら書き換えたページを元に戻す。
@@ -25,6 +27,7 @@ from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
+import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -45,7 +48,14 @@ LEGAL_LINK = '<a href="/local-blog/" data-ks-local-blog-legal>地域ブログ</a
 GUIDE_LINK = '<a href="/guide/">サーフガイド</a>'
 BLOCK_RE = re.compile(r"<!--ks-local-blog-cards-->.*?<!--/ks-local-blog-cards-->", re.S)
 FOOTER = '<footer class="site-footer">'
-NOINDEX = 'content="noindex,nofollow"'
+INDEXED = 'content="index,follow"'
+ROBOTS = "robots.txt"
+SITEMAP = "sitemap.xml"
+SEARCH_FILES = [ROBOTS, SITEMAP]
+ROBOTS_ALLOW = "Allow: /local-blog/"
+SITEMAP_START = "<!--ks-local-blog-sitemap-->"
+SITEMAP_END = "<!--/ks-local-blog-sitemap-->"
+SITEMAP_RE = re.compile(re.escape(SITEMAP_START) + r".*?" + re.escape(SITEMAP_END) + r"\n?", re.S)
 UA = "KyushuLocalBlogSync/1.0"
 
 
@@ -143,6 +153,54 @@ def patch_page(path: str, raw: bytes, cfg: dict, version: str) -> tuple[bytes, l
     return out.encode("utf-8"), notes
 
 
+# ---------------------------------------------------------------- search files (robots.txt / sitemap.xml)
+
+
+def strip_robots(text: str) -> str:
+    return "".join(line for line in text.splitlines(keepends=True) if line.rstrip("\r\n") != ROBOTS_ALLOW)
+
+
+def patch_robots(raw: bytes) -> bytes:
+    """Add the one Allow line for the local blog just before the Sitemap line; nothing else changes."""
+    base = strip_robots(raw.decode("utf-8"))
+    lines = base.splitlines(keepends=True)
+    agents = [l.strip() for l in lines if l.lower().startswith("user-agent:")]
+    check(agents == ["User-agent: *"], "robots.txt has an unexpected user-agent layout")
+    check(any(l.rstrip("\r\n") == "Disallow: /" for l in lines), "robots.txt no longer blocks the rest of the site; leaving it alone")
+    end = "\r\n" if "\r\n" in base else "\n"
+    at = next((i for i, l in enumerate(lines) if l.lower().startswith("sitemap:")), len(lines))
+    if at == len(lines) and lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += end
+    lines.insert(at, ROBOTS_ALLOW + end)
+    out = "".join(lines)
+    check(strip_robots(out) == base or strip_robots(out) == base + end, "robots.txt addition would change other lines")
+    return out.encode("utf-8")
+
+
+def strip_sitemap(text: str) -> str:
+    return SITEMAP_RE.sub("", text)
+
+
+def patch_sitemap(raw: bytes, urls: list[str]) -> bytes:
+    """Put the local blog URLs in one marked block just before </urlset>; nothing else changes."""
+    base = strip_sitemap(raw.decode("utf-8"))
+    check(base.count("</urlset>") == 1, "sitemap.xml has an unexpected layout")
+    check("/local-blog/" not in base, "sitemap.xml already lists local blog pages outside our block")
+    for u in urls:
+        check(re.fullmatch(re.escape(HOME) + r"local-blog/(?:[0-9a-z-]+/)?", u) is not None, "Unexpected sitemap URL: " + u)
+    block = SITEMAP_START + "\n" + "".join(f"<url><loc>{u}</loc></url>\n" for u in urls) + SITEMAP_END + "\n"
+    i = base.index("</urlset>")
+    out = base[:i] + block + base[i:]
+    check(strip_sitemap(out) == base, "sitemap.xml addition would change other lines")
+    ET.fromstring(out.encode("utf-8"))
+    return out.encode("utf-8")
+
+
+def blog_urls(files: dict[str, bytes]) -> list[str]:
+    pages = sorted((p for p in files if re.fullmatch(r"local-blog/[0-9a-z-]+/index\.html", p)), reverse=True)
+    return [HOME + "local-blog/"] + [HOME + route(p) for p in pages]
+
+
 # ---------------------------------------------------------------- asset check
 
 REF_RE = re.compile(r'\s(?:src|href)="([^"]*)"')
@@ -219,7 +277,7 @@ def safe_path(path: str) -> PurePosixPath:
 def allowed_write(path: str) -> bool:
     if ".." in path.split("/"):
         return False
-    return path in TARGETS or (path.startswith("local-blog/") and re.match(r"^local-blog/[a-z0-9\-/.]+$", path) is not None)
+    return path in TARGETS or path in SEARCH_FILES or (path.startswith("local-blog/") and re.match(r"^local-blog/[a-z0-9\-/.]+$", path) is not None)
 
 
 class Remote:
@@ -309,7 +367,7 @@ def load_build(build_dir: Path) -> dict[str, bytes]:
         check(need in files, "Build output is missing " + need)
     for rel, raw in files.items():
         if rel.endswith(".html"):
-            check(raw.count(NOINDEX.encode()) == 1, "Generated page must stay noindex: " + rel)
+            check(raw.count(INDEXED.encode()) == 1, "Generated page must be search-visible once: " + rel)
     return files
 
 
@@ -321,6 +379,15 @@ def plan_changes(files, before_pages, cfg):
     version = version_of(files)
     patched, notes = {}, []
     for path, raw in before_pages.items():
+        if path in SEARCH_FILES:
+            if raw is None:
+                notes.append(f"{path}: not on the site, left alone")
+                continue
+            try:
+                patched[path] = patch_robots(raw) if path == ROBOTS else patch_sitemap(raw, blog_urls(files))
+            except (Stop, UnicodeDecodeError, ValueError) as exc:
+                notes.append(f"{path}: left alone ({exc})")
+            continue
         if raw is None:
             notes.append(f"{path}: page not on the site, skipped")
             continue
@@ -352,7 +419,7 @@ def run(mode: str, build_dir: Path) -> int:
     if mode == "plan":
         before_pages = {}
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for path, raw in zip(TARGETS, pool.map(lambda p: public(p, allow_missing=True), TARGETS)):
+            for path, raw in zip(TARGETS + SEARCH_FILES, pool.map(lambda p: public(p, allow_missing=True), TARGETS + SEARCH_FILES)):
                 before_pages[path] = raw
         patched, notes = plan_changes(files, before_pages, cfg)
         missing = missing_refs({**files, **patched}, files, https_exists)
@@ -361,7 +428,7 @@ def run(mode: str, build_dir: Path) -> int:
         changed = [p for p in patched if patched[p] != before_pages[p]]
         live_files = {p: public(p, allow_missing=True) for p in ("local-blog/posts.json", "local-blog/index.html")}
         new_blog = [p for p, d in files.items() if p in live_files and live_files[p] != d] + [p for p in files if p not in live_files]
-        log(f"PLAN: {len(files)} local-blog files, {len(changed)} of {len(patched)} pages would get the menu, footer and card additions.")
+        log(f"PLAN: {len(files)} local-blog files, {len(changed)} of {len(patched)} pages and search files would change.")
         if missing:
             for ref, pages in sorted(missing.items()):
                 log(f"::error::missing on the live site: /{ref} (used by {', '.join(pages[:3])})")
@@ -375,7 +442,7 @@ def run(mode: str, build_dir: Path) -> int:
     # The FTPS folder must be the folder that serves kyushu.rss7.net.
     for probe in ("index.html", "spots/kizakihama/index.html"):
         check(remote.read(probe) == public(probe), "FTPS and HTTPS disagree: " + probe)
-    before_pages = {p: remote.read(p) for p in TARGETS}
+    before_pages = {p: remote.read(p) for p in TARGETS + SEARCH_FILES}
     patched, notes = plan_changes(files, before_pages, cfg)
     for n in notes:
         log("::warning::" + n)

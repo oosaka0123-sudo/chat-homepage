@@ -492,7 +492,7 @@ def _page(cfg: dict, title: str, description: str, canonical: str, body: str, ve
         og += f'<meta property="og:image" content="{E(og_image)}"><meta name="twitter:card" content="summary_large_image">'
     return ("<!doctype html>\n"
             '<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta name="robots" content="noindex,nofollow">'
+            '<meta name="robots" content="index,follow">'
             f"<title>{E(title)}</title><meta name=\"description\" content=\"{E(description)}\"><link rel=\"canonical\" href=\"{E(canonical)}\">" + og +
             '<link rel="stylesheet" href="/assets/base.css"><link rel="stylesheet" href="/assets/kyushu.css">'
             '<link rel="icon" type="image/svg+xml" href="/assets/ks-favicon-20261202.svg"><link rel="manifest" href="/kyushu-app-manifest.json">'

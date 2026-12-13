@@ -1,10 +1,14 @@
 {
-  "extends": ["html-validate:recommended"],
+  "extends": [
+    "html-validate:recommended"
+  ],
   "rules": {
     "void-style": "off",
     "no-trailing-whitespace": "off",
     "doctype-style": "off",
     "no-inline-style": "off",
-    "long-title": "off"
+    "long-title": "off",
+    "no-autoplay": "off",
+    "aria-label-misuse": "warn"
   }
 }

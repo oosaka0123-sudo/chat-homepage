@@ -1,0 +1,140 @@
+name: Deploy PHOTO REEL (photo-reel.rss7.net)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'photo-reel/site/**'
+      - '.github/workflows/photo-reel-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: photo-reel-production-deploy
+  cancel-in-progress: false
+
+env:
+  FTP_SERVER: ftp.lolipop.jp
+  FTP_SERVER_DIR: /photo-reel
+  SITE_URL: https://photo-reel.rss7.net/
+
+jobs:
+  deploy:
+    if: github.repository == 'oosaka0123-sudo/chat-homepage' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Static checks before upload
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          python3 photo-reel/tools/check_static.py photo-reel/site
+
+      - name: Prepare bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/photo-reel"
+          rm -rf "$STAGE" && mkdir -p "$STAGE"
+          rsync -a photo-reel/site/ "$STAGE/" --exclude '.gitkeep'
+          printf '%s\n' "$GITHUB_SHA" > "$STAGE/release.txt"
+          test -f "$STAGE/index.html"
+          test -f "$STAGE/.htaccess"
+          du -sh "$STAGE"
+
+      - name: Install lftp
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      - name: Validate FTPS settings
+        env:
+          FTP_USERNAME: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$FTP_USERNAME" || { echo '::error::CHAT_FTP_USER is not configured.'; exit 1; }
+          test -n "$FTP_PASSWORD" || { echo '::error::CHAT_FTP_PASSWORD is not configured.'; exit 1; }
+          [ "$FTP_SERVER_DIR" = '/photo-reel' ] || { echo '::error::Unexpected production directory.'; exit 1; }
+
+      - name: Back up current production files
+        env:
+          FTP_USERNAME: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rollback"
+          lftp <<LFTP_EOF
+          set cmd:fail-exit true
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set net:timeout 20
+          set net:max-retries 3
+          open -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER"
+          mkdir -p -f "$FTP_SERVER_DIR"
+          mirror --verbose=0 --exclude-glob '*.mp4' --exclude-glob '*.webm' "$FTP_SERVER_DIR/" "$RUNNER_TEMP/rollback/"
+          bye
+          LFTP_EOF
+          echo "Backed up $(find "$RUNNER_TEMP/rollback" -type f | wc -l) files (videos excluded)."
+
+      - name: Upload to Lolipop (no remote deletion)
+        id: upload
+        env:
+          FTP_USERNAME: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lftp <<LFTP_EOF
+          set cmd:fail-exit true
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set net:timeout 20
+          set net:max-retries 3
+          open -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER"
+          mirror --reverse --verbose=1 --no-perms "$RUNNER_TEMP/photo-reel/" "$FTP_SERVER_DIR/"
+          bye
+          LFTP_EOF
+
+      - name: Restore previous files if upload failed
+        if: failure() && steps.upload.outcome == 'failure'
+        env:
+          FTP_USERNAME: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$(find "$RUNNER_TEMP/rollback" -type f | head -1)" ]; then echo 'Nothing to restore (first deploy).'; exit 0; fi
+          lftp <<LFTP_EOF
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          open -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER"
+          mirror --reverse --verbose=1 --no-perms "$RUNNER_TEMP/rollback/" "$FTP_SERVER_DIR/"
+          bye
+          LFTP_EOF
+
+      - name: Verify production
+        shell: bash
+        run: |
+          set -euo pipefail
+          ok=''
+          for i in 1 2 3 4 5 6; do
+            got="$(curl --silent --show-error --location --max-time 15 "${SITE_URL}release.txt?v=${GITHUB_SHA}" || true)"
+            if [ "$(printf '%s' "$got" | tr -d '[:space:]')" = "$GITHUB_SHA" ]; then ok=1; break; fi
+            sleep 10
+          done
+          if [ -z "$ok" ]; then
+            echo "::error::${SITE_URL}release.txt does not show this commit. If this is the first deploy, check that photo-reel.rss7.net is set up in Lolipop with the public folder 'photo-reel' and that SSL is on."
+            exit 1
+          fi
+          curl --fail --silent --show-error --location --max-time 15 "$SITE_URL" > /tmp/pr-home.html
+          grep -q 'PHOTO REEL' /tmp/pr-home.html
+          echo "PHOTO REEL production verified at ${SITE_URL} (release ${GITHUB_SHA})."

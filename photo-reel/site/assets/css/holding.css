@@ -1,0 +1,16 @@
+:root{--bg:#0e0e10;--ink:#f4f1ea;--muted:#b9b3a7;--gold:#e8c58a;--line:#2a2a2e}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.8 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+a{color:var(--gold)}
+a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.site-header,.site-footer{padding:1rem 1.25rem;border-color:var(--line);border-style:solid;border-width:0}
+.site-header{border-bottom-width:1px}
+.site-footer{border-top-width:1px;font-size:.875rem;color:var(--muted)}
+.brand{font-weight:700;letter-spacing:.14em;text-decoration:none;color:var(--ink)}
+main{flex:1;display:grid;place-items:center;padding:3rem 1.25rem}
+.hero{max-width:36rem}
+.eyebrow{margin:0 0 1rem;color:var(--gold);font-size:.8125rem;letter-spacing:.2em}
+h1{margin:0 0 1.25rem;font-size:clamp(1.75rem,7vw,2.75rem);line-height:1.35}
+.lead{margin:0 0 1.5rem;color:var(--muted)}
+.site-footer p{margin:.25rem 0}

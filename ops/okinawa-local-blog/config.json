@@ -1,0 +1,40 @@
+{
+  "schema_version": "okinawa-local-blog-config-v1",
+  "enabled": true,
+  "site": "https://okinawa.rss7.net",
+  "path": "local-blog",
+  "content_branch": "okinawa-local-blog",
+  "posts_path": "content/local-blog/posts",
+  "images_path": "content/local-blog/images",
+  "publish_hour_jst": 5,
+  "batch_max_days_ahead": 8,
+  "source_check_max_days": 9,
+  "blocked_slugs": [],
+  "areas": {
+    "sunabe": {"name": "砂辺・北谷", "region": "中部・西海岸", "towns": "北谷町（砂辺・宮城海岸・美浜・アメリカンビレッジ）・嘉手納町", "spots": ["sunabe"], "art": "sunsetbeach"},
+    "maeda": {"name": "真栄田岬・恩納", "region": "中部・西海岸", "towns": "恩納村（真栄田・山田・恩納・万座毛周辺）", "spots": ["maeda"], "art": "cliffs"},
+    "zanpa": {"name": "残波岬・読谷", "region": "中部・西海岸", "towns": "読谷村（残波岬・座喜味・宇座・やちむんの里）", "spots": ["zanpa"], "art": "lighthouse"},
+    "toguchi": {"name": "渡具知・読谷南部", "region": "中部・西海岸", "towns": "読谷村（渡具知・比謝川・都屋）・嘉手納町", "spots": ["toguchi"], "art": "rocks"},
+    "ikei": {"name": "伊計島・海中道路", "region": "中部・東海岸", "towns": "うるま市（伊計島・宮城島・平安座島・浜比嘉島・海中道路）", "spots": ["ikei"], "art": "island"},
+    "tengan": {"name": "天願・具志川", "region": "中部・東海岸", "towns": "うるま市（天願・昆布・具志川・安慶名）・沖縄市", "spots": ["tengan"], "art": "palms"},
+    "ishikawa": {"name": "石川・金武", "region": "中部・東海岸", "towns": "うるま市石川・金武町・宜野座村", "spots": ["ishikawa"], "art": "harbor"},
+    "suicide": {"name": "米須・糸満", "region": "南部", "towns": "糸満市（米須・喜屋武・糸満漁港・西崎）", "spots": ["suicide"], "art": "rocks"},
+    "odo": {"name": "大度・南部東側", "region": "南部", "towns": "糸満市（大度・摩文仁）・八重瀬町・南城市", "spots": ["odo"], "art": "cliffs"},
+    "aha": {"name": "安波・やんばる東海岸", "region": "北部", "towns": "国頭村（安波・安田）・東村", "spots": ["aha"], "art": "hills"},
+    "kochan": {"name": "辺戸岬・国頭北部", "region": "北部", "towns": "国頭村（辺戸・奥・宜名真）", "spots": ["kochan"], "art": "pillar"},
+    "yona": {"name": "与那・やんばる西海岸", "region": "北部", "towns": "国頭村（与那・奥間・比地・辺土名）・大宜味村", "spots": ["yona"], "art": "pines"},
+    "okinawa": {"name": "沖縄本島の海", "region": "沖縄本島", "towns": "沖縄本島の海沿い全域", "spots": [], "art": "coast"}
+  },
+  "regions": {"中部・西海岸": "central-west", "中部・東海岸": "central-east", "南部": "south", "北部": "north", "沖縄本島": "okinawa"},
+  "rotation": ["sunabe", "ikei", "suicide", "yona", "maeda", "tengan", "odo", "aha", "zanpa", "ishikawa", "kochan", "toguchi"],
+  "categories": {
+    "event": "イベント",
+    "gourmet": "グルメ",
+    "town": "街のニュース",
+    "season": "季節・自然",
+    "culture": "歴史・文化",
+    "ocean": "海と環境"
+  },
+  "weekday_categories": {"1": "gourmet", "2": "town", "3": "event", "4": "culture", "5": "event", "6": "season", "7": "ocean"},
+  "category_fallback_order": ["event", "season", "gourmet", "culture", "town", "ocean"]
+}

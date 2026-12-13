@@ -10,9 +10,11 @@
   },
   "2026-12-13": {
     "post": "2026-12-13-tsuno-shrine-year-end",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
-    "tier": "flex"
+    "tier": "flex",
+    "note": "ok",
+    "input": "svg"
   }
 }

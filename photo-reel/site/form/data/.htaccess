@@ -1,0 +1,6 @@
+# 受付記録・回数制限の記録を外から見えなくする
+Require all denied
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>

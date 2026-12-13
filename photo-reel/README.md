@@ -24,3 +24,15 @@ npm ci
 npx playwright install chromium
 npm run html && npm run static && npm run mobile && npm run lighthouse
 ```
+
+## Contact form
+
+- Backend: `site/form/contact.php` (from 受注・業務部 `ops/form/`), settings in `site/form/config.sample.php`.
+- The page keeps the form paused in the repository. The deploy opens it and writes `form/config.php` only when the
+  repository secret `PHOTO_REEL_FORM_TO` (receiving address) is set. The address is never committed or shown on the page.
+- Optional secrets `PHOTO_REEL_TURNSTILE_SITE_KEY` / `PHOTO_REEL_TURNSTILE_SECRET` turn on Cloudflare Turnstile and the auto-reply.
+- Spam limits while Turnstile is off: hidden honeypot field, at least 4 s between opening and sending, signed token,
+  page origin check, Japanese text required, at most 3 URLs, 3 sends per 10 min / 10 per day per person, 60 per day overall, no auto-reply.
+- Mail goes From `info@photo-reel.rss7.net` (envelope sender too) with the customer's address in Reply-To.
+- `form/data/` (inquiry CSV, rate limits) and `form/config.php` live only on the server and are left out of deploy backups.
+- After setting the secret and deploying, run the workflow "PHOTO REEL form test send" once to send a test inquiry.

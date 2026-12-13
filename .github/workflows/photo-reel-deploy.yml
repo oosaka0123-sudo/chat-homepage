@@ -50,6 +50,40 @@ jobs:
           test -f "$STAGE/.htaccess"
           du -sh "$STAGE"
 
+      - name: Configure contact form
+        env:
+          FORM_TO: ${{ secrets.PHOTO_REEL_FORM_TO }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          TURNSTILE_SITE_KEY: ${{ secrets.PHOTO_REEL_TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET: ${{ secrets.PHOTO_REEL_TURNSTILE_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/photo-reel"
+          if [ -z "${FORM_TO:-}" ]; then
+            echo "::warning::Secret PHOTO_REEL_FORM_TO is not set, so the contact form stays paused (準備中)."
+            exit 0
+          fi
+          # The receiving address only goes into config.php on the server, never into the repository or the page.
+          php -r 'exit(filter_var(getenv("FORM_TO"), FILTER_VALIDATE_EMAIL) ? 0 : 1);' \
+            || { echo "::error::PHOTO_REEL_FORM_TO is not a valid email address."; exit 1; }
+          php -r '
+            $v = [
+              "admin_to" => getenv("FORM_TO"),
+              "secret" => hash("sha256", getenv("FTP_PASSWORD") . "|photo-reel-form-token"),
+              "captcha_site_key" => (string) getenv("TURNSTILE_SITE_KEY"),
+              "captcha_secret" => (string) getenv("TURNSTILE_SECRET"),
+            ];
+            $out = "<?php\n// Generated at deploy time. Do not edit on the server.\n"
+              . "\$c = require __DIR__ . \"/config.sample.php\";\n";
+            foreach ($v as $k => $x) { $out .= "\$c[" . var_export($k, true) . "] = " . var_export($x, true) . ";\n"; }
+            $out .= "return \$c;\n";
+            file_put_contents($argv[1], $out);
+          ' "$STAGE/form/config.php"
+          php -l "$STAGE/form/config.php" >/dev/null
+          python3 photo-reel/tools/set_form_state.py open "$STAGE"
+          echo "Contact form configured and opened."
+
       - name: Install lftp
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
 
@@ -80,7 +114,7 @@ jobs:
           set net:max-retries 3
           open -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER"
           mkdir -p -f "$FTP_SERVER_DIR"
-          mirror --verbose=0 --exclude-glob '*.mp4' --exclude-glob '*.webm' "$FTP_SERVER_DIR/" "$RUNNER_TEMP/rollback/"
+          mirror --verbose=0 --exclude-glob '*.mp4' --exclude-glob '*.webm' --exclude '^form/data/' --exclude '^form/config\.php$' "$FTP_SERVER_DIR/" "$RUNNER_TEMP/rollback/"
           bye
           LFTP_EOF
           echo "Backed up $(find "$RUNNER_TEMP/rollback" -type f | wc -l) files (videos excluded)."
@@ -104,7 +138,7 @@ jobs:
           bye
           LFTP_EOF
           (cd "$RUNNER_TEMP/photo-reel" && find . -type f | sed 's#^\./##' | sort) > "$RUNNER_TEMP/bundle-files.txt"
-          grep -v '/$' "$RUNNER_TEMP/remote-files.txt" | sed 's#^\./##' | grep -v '^\.$' | sort > "$RUNNER_TEMP/remote-sorted.txt" || true
+          grep -v '/$' "$RUNNER_TEMP/remote-files.txt" | sed 's#^\./##' | grep -v '^\.$' | grep -v -E '^form/(data/|config\.php$)' | sort > "$RUNNER_TEMP/remote-sorted.txt" || true
           # Files from earlier releases of this repo are expected; list the rest.
           git ls-files photo-reel/site | sed 's#^photo-reel/site/##' > "$RUNNER_TEMP/repo-files.txt"
           git log --name-only --pretty=format: -- photo-reel/site | sed -n 's#^photo-reel/site/##p' >> "$RUNNER_TEMP/repo-files.txt" || true
@@ -174,3 +208,25 @@ jobs:
           curl --fail --silent --show-error --location --max-time 15 "$SITE_URL" > /tmp/pr-home.html
           grep -q 'PHOTO REEL' /tmp/pr-home.html
           echo "PHOTO REEL production verified at ${SITE_URL} (release ${GITHUB_SHA})."
+
+      - name: Check contact form endpoints
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          code() { curl --silent --output /dev/null --write-out '%{http_code}' --max-time 15 "$1"; }
+          fail=''
+          for path in form/config.php form/config.sample.php form/data/inquiries.csv form/data/ratelimit.json; do
+            c="$(code "${SITE_URL}${path}")"
+            echo "${path}: HTTP ${c}"
+            case "$c" in 403|404) ;; *) echo "::error::${SITE_URL}${path} should not be readable (HTTP ${c})."; fail=1;; esac
+          done
+          body="$(curl --silent --max-time 15 -H 'Accept: application/json' "${SITE_URL}form/contact.php?action=token" || true)"
+          if printf '%s' "$body" | grep -q '"token":"[0-9]'; then
+            echo "contact.php: token issued (form is accepting)."
+          elif printf '%s' "$body" | grep -q '"paused":true'; then
+            echo "contact.php: paused (receiving address not configured)."
+          else
+            echo "::error::contact.php did not answer as expected (PHP version or upload problem)."; fail=1
+          fi
+          [ -z "$fail" ]

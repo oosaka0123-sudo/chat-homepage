@@ -1,0 +1,38 @@
+name: PHOTO REEL form test send
+
+# Sends one test inquiry through the live form at photo-reel.rss7.net.
+# Run by hand after the form is configured; the mail goes to the receiving address in PHOTO_REEL_FORM_TO.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    if: github.repository == 'oosaka0123-sudo/chat-homepage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE_URL: https://photo-reel.rss7.net/
+    steps:
+      - name: Send one test inquiry
+        shell: bash
+        run: |
+          set -euo pipefail
+          tok="$(curl --fail --silent --max-time 15 -H 'Accept: application/json' "${SITE_URL}form/contact.php?action=token" \
+            | python3 -c 'import sys,json; print(json.load(sys.stdin).get("token",""))')"
+          [ -n "$tok" ] || { echo "::error::The form is not accepting (no token). Is PHOTO_REEL_FORM_TO set and deployed?"; exit 1; }
+          sleep 6
+          res="$(curl --silent --max-time 30 -H 'Accept: application/json' -H 'Origin: https://photo-reel.rss7.net' \
+            --data-urlencode "token=${tok}" \
+            --data-urlencode 'name=テスト送信（検証・公開部）' \
+            --data-urlencode 'email=noreply@photo-reel.rss7.net' \
+            --data-urlencode 'inquiry_type=question' \
+            --data-urlencode 'plan=undecided' \
+            --data-urlencode 'product=フォームの動作確認のための試験送信です。返信は不要です。' \
+            --data-urlencode 'message=GitHub Actions からの自動テストです。' \
+            --data-urlencode 'agree=1' \
+            "${SITE_URL}form/contact.php")"
+          echo "Response: ${res}"
+          printf '%s' "$res" | grep -q '"ok":true' || { echo "::error::The test inquiry was not accepted."; exit 1; }

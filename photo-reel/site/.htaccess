@@ -1,4 +1,16 @@
 # PHOTO REEL (photo-reel.rss7.net) - managed by photo-reel-deploy.yml
+# Canonical HTTPS host; retain path and query. Scope to PHOTO REEL only.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP_HOST} ^photo-reel\.rss7\.net(?::[0-9]+)?$ [NC]
+  RewriteCond %{HTTPS} off
+  RewriteRule ^ https://photo-reel.rss7.net%{REQUEST_URI} [R=301,L,NE]
+</IfModule>
+
+# Override inherited error handlers that fail for nonexistent PHOTO REEL paths.
+ErrorDocument 404 default
+ErrorDocument 410 default
+
 AddType video/mp4 .mp4
 AddType video/webm .webm
 AddType image/svg+xml .svg

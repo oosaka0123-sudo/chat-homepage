@@ -13,6 +13,10 @@ return [
     // ロリポップの管理画面で同じアドレスのメールボックスを作っておくと、届かなかった時の戻りメールを受け取れる。
     'from_email'  => 'info@photo-reel.rss7.net', // 決定済み
     'from_name'   => 'PHOTO REEL',
+    // 配送上の送信者（Return-Path）。photo-reel.rss7.net には SPF が無いため、SPF のある rss7.net を使う。
+    // 表示上の From は上の from_email のまま。rss7.net と photo-reel.rss7.net は同じ組織ドメインなので DMARC も揃う。
+    // photo-reel.rss7.net に SPF（v=spf1 include:_spf.lolipop.jp ~all）を足したら from_email と同じにしてよい。
+    'envelope_from' => 'info@rss7.net',
     // 自動返信メールの署名に出す連絡先（空欄なら出さない）。
     'signature_contact' => '',
 

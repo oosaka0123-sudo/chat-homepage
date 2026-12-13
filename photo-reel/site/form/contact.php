@@ -197,8 +197,9 @@ function send_mail(array $C, string $to, string $subject, string $body, ?string 
     }
     $headers .= "X-Mailer: PHOTO-REEL-Form\r\n";
     $headers = rtrim($headers, "\r\n");
-    // -f でエンベロープ送信者を自ドメインにする（届かなかった時の戻り先・迷惑メール判定対策）
-    return mb_send_mail($to, $subject, $body, $headers, '-f' . $C['from_email']);
+    // -f でエンベロープ送信者を SPF のあるドメインにする（迷惑メール判定対策・届かなかった時の戻り先）
+    $envelope = (string) ($C['envelope_from'] ?? $C['from_email']);
+    return mb_send_mail($to, $subject, $body, $headers, '-f' . $envelope);
 }
 
 /* ---------- 記録 ---------- */

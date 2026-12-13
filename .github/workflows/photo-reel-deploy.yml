@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Static checks before upload
         run: |
@@ -82,6 +84,40 @@ jobs:
           bye
           LFTP_EOF
           echo "Backed up $(find "$RUNNER_TEMP/rollback" -type f | wc -l) files (videos excluded)."
+
+      - name: Check for files written by other systems
+        continue-on-error: true
+        env:
+          FTP_USERNAME: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lftp <<LFTP_EOF > "$RUNNER_TEMP/remote-files.txt"
+          set cmd:fail-exit true
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          open -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER"
+          cd "$FTP_SERVER_DIR"
+          find .
+          bye
+          LFTP_EOF
+          (cd "$RUNNER_TEMP/photo-reel" && find . -type f | sed 's#^\./##' | sort) > "$RUNNER_TEMP/bundle-files.txt"
+          grep -v '/$' "$RUNNER_TEMP/remote-files.txt" | sed 's#^\./##' | grep -v '^\.$' | sort > "$RUNNER_TEMP/remote-sorted.txt" || true
+          # Files from earlier releases of this repo are expected; list the rest.
+          git ls-files photo-reel/site | sed 's#^photo-reel/site/##' > "$RUNNER_TEMP/repo-files.txt"
+          git log --name-only --pretty=format: -- photo-reel/site | sed -n 's#^photo-reel/site/##p' >> "$RUNNER_TEMP/repo-files.txt" || true
+          echo release.txt >> "$RUNNER_TEMP/repo-files.txt"
+          sort -u "$RUNNER_TEMP/repo-files.txt" "$RUNNER_TEMP/bundle-files.txt" -o "$RUNNER_TEMP/known.txt"
+          foreign="$(comm -23 "$RUNNER_TEMP/remote-sorted.txt" "$RUNNER_TEMP/known.txt" || true)"
+          echo "Files on server: $(wc -l < "$RUNNER_TEMP/remote-sorted.txt")"
+          if [ -n "$foreign" ]; then
+            echo "::warning::Files in $FTP_SERVER_DIR that this repository never deployed (another system may write here):"
+            printf '%s\n' "$foreign"
+          else
+            echo "No files from other systems found in $FTP_SERVER_DIR."
+          fi
 
       - name: Upload to Lolipop (no remote deletion)
         id: upload

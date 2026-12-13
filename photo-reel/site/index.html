@@ -275,7 +275,8 @@
         <p class="sec-lead">お見積りは無料です。1営業日以内にメールでお返事します。写真はこの時点でなくても大丈夫です。</p>
       </div>
       <div class="contact-box">
-<form class="pr-form" method="post" action="/form/contact.php" data-endpoint="/form/contact.php" novalidate>
+<p class="pr-form__paused" role="status">お問い合わせ受付は準備中です。受付開始まで、いましばらくお待ちください。</p>
+<form class="pr-form" method="post" action="/form/contact.php" data-endpoint="/form/contact.php" data-paused novalidate>
     <!-- ロボット対策（人には見えない欄。入力しないでください） -->
     <div class="pr-form__hp" aria-hidden="true">
       <label>ウェブサイト<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
@@ -384,7 +385,7 @@
 
     <div class="pr-form__errors" role="alert" hidden></div>
 
-    <button type="submit" class="pr-form__submit">無料で見積りを依頼する</button>
+    <button type="submit" class="pr-form__submit" disabled aria-disabled="true">お問い合わせ受付は準備中です</button>
     <noscript><p class="pr-form__help">送信にはJavaScriptを有効にしてください。</p></noscript>
   </form>
 <div class="pr-form__done" role="status" tabindex="-1" hidden>

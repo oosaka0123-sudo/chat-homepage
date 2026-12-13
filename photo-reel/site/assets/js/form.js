@@ -3,6 +3,11 @@
   'use strict';
   var form = document.querySelector('.pr-form');
   if (!form) return;
+  // 受付開始まで送信を止める（data-paused を外すと再開）
+  if (form.hasAttribute('data-paused')) {
+    form.addEventListener('submit', function (e) { e.preventDefault(); });
+    return;
+  }
   var endpoint = form.getAttribute('data-endpoint') || form.action;
   var errBox = form.querySelector('.pr-form__errors');
   var btn = form.querySelector('.pr-form__submit');

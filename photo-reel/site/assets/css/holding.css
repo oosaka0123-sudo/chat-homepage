@@ -14,3 +14,4 @@ main{flex:1;display:grid;place-items:center;padding:3rem 1.25rem}
 h1{margin:0 0 1.25rem;font-size:clamp(1.75rem,7vw,2.75rem);line-height:1.35}
 .lead{margin:0 0 1.5rem;color:var(--muted)}
 .site-footer p{margin:.25rem 0}
+.brand,.site-footer a{display:inline-block;min-height:44px;line-height:44px}

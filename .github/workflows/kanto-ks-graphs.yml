@@ -1,0 +1,59 @@
+name: Kanto KS unified graphs guarded release
+on:
+  pull_request:
+    paths:
+      - .github/workflows/kanto-ks-graphs.yml
+      - .github/scripts/kanto_ks_graphs.py
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only preflight or approved graph-only publish
+        required: true
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+      approved_sha:
+        description: Exact chat-homepage main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kanto-ks-graphs-ci-{0}', github.event.pull_request.number) || 'kanto-best9-lolipop-production' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/kanto-surfer-ks
+          ref: 7080a22328791acdb49708496cf65900eff4c036
+          path: kanto-src
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test scope and exact source commit
+        run: python3 .github/scripts/kanto_ks_graphs.py --self-test
+      - name: Verify approved main and publish only graphs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          python3 .github/scripts/kanto_ks_graphs.py
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: kanto-graph-rollback
+          path: graph-rollback/
+          retention-days: 7
+          if-no-files-found: ignore

@@ -1,0 +1,223 @@
+"""Kanto graph-only manual release, using the verified Kanto main commit.
+Preserve the live HTML outside exact graph markers and app script tags.
+No shared app.js, forecast data, ranking, blog, guide or schedule writes.
+"""
+import ftplib, hashlib, io, json, os, pathlib, re, ssl, subprocess, sys, tempfile, time, uuid
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+
+SPOTS=('kugenuma','yuigahama','oarai-onuki','kashima-hirai','katakai','ichinomiya','taito','onjuku','kamogawa-maruki')
+ROOT='/kanto/'
+SITE='https://kanto.rss7.net/'
+SOURCE=pathlib.Path('kanto-src').resolve()
+COMMIT='7080a22328791acdb49708496cf65900eff4c036'
+REL='prototype/spot-forecast/app.js'
+PANEL=b'<div class="forecast-panel" id="panel-forecast" aria-labelledby="forecast-title">'
+ASIDE=b'<aside class="verified-observation" data-observation hidden aria-live="polite">'
+NOTE=b'<p class="forecast-note" id="forecast-note" data-forecast-note>'
+SCRIPT=re.compile(rb'<script\b[^>]*\bsrc="([^"]+)"[^>]*></script>')
+LIMIT=2*1024*1024
+PILOT='spots/kugenuma/app-pilot-a0a4193.js'
+PILOT_HASH='8c83a0f09907'
+
+def require(ok,message):
+    if not ok: raise RuntimeError(message)
+
+def short(data): return hashlib.sha256(data).hexdigest()[:12]
+
+def git(*args):
+    return subprocess.check_output(['git','-C',str(SOURCE),*args])
+
+def assets():
+    require(git('rev-parse','HEAD').decode().strip()==COMMIT,'Unexpected source commit')
+    base=git('show','HEAD^:'+REL)
+    require(short(base)=='a70d83f46ebe','Unexpected baseline app')
+    folder=SOURCE/'prototype/spot-forecast'
+    return base,(folder/'app.js').read_bytes(),(folder/'ks-graphs.html').read_bytes(),(folder/'ks-graphs.css').read_bytes(),(folder/'ks-graphs.js').read_bytes()
+
+def one_replace(raw, old, new):
+    require(raw.count(old)==1,'Expected exactly one graph marker')
+    return raw.replace(old,new,1)
+
+def app_tag(raw, slug):
+    matches=[m for m in SCRIPT.finditer(raw) if re.fullmatch(rb'(?:../../|/)?app\.js(?:\?[^"]*)?|app-pilot-a0a4193\.js',m.group(1))]
+    require(len(matches)==1,'Expected one existing app script: '+slug)
+    m=matches[0]
+    path=urlsplit(urljoin(SITE+'spots/'+slug+'/',m.group(1).decode())).path.lstrip('/')
+    require(path=='app.js' or slug=='kugenuma' and path==PILOT,'Unexpected app path')
+    return m.group(0),path
+
+def transform(raw, slug, markup, css_path, js_path, app_path):
+    require(b'id="ks-graphs"' not in raw and b'ksg-legacy' not in raw,'Already or partially migrated: '+slug)
+    tag,_=app_tag(raw,slug)
+    require(raw.count(PANEL)==raw.count(ASIDE)==raw.count(NOTE)==1 and raw.index(PANEL)<raw.index(ASIDE)<raw.index(NOTE),'Invalid graph section: '+slug)
+    require(b'data-default-spot="'+slug.replace('-','_').encode()+b'"' in raw,'Incorrect spot: '+slug)
+    links=(
+        b'<link rel="stylesheet" href="/'+css_path.encode()+b'">'
+        b'<script defer src="/'+js_path.encode()+b'"></script>'
+        b'<script defer src="/'+app_path.encode()+b'"></script>'
+    )
+    out=one_replace(raw,tag,links)
+    out=one_replace(out,PANEL,PANEL+markup+b'<div class="ksg-legacy" hidden>')
+    out=one_replace(out,ASIDE,b'</div>'+ASIDE)
+    out=one_replace(out,NOTE,NOTE[:-1]+b' hidden>')
+    # Reversibility proves that every unrelated byte of the live page is preserved.
+    back=one_replace(out,links,tag)
+    back=one_replace(back,PANEL+markup+b'<div class="ksg-legacy" hidden>',PANEL)
+    back=one_replace(back,b'</div>'+ASIDE,ASIDE)
+    back=one_replace(back,NOTE[:-1]+b' hidden>',NOTE)
+    require(back==raw,'Non-graph HTML changed')
+    return out
+
+def variant(old,base,new):
+    if old==base:return new
+    require(short(old)==PILOT_HASH,'Unexpected legacy pilot app version')
+    patch=git('diff','HEAD^','HEAD','--',REL)
+    with tempfile.TemporaryDirectory() as tmp:
+        p=pathlib.Path(tmp)/REL
+        p.parent.mkdir(parents=True)
+        p.write_bytes(old)
+        subprocess.run(['git','apply','--check','--whitespace=nowarn','-'],cwd=tmp,input=patch,check=True)
+        subprocess.run(['git','apply','--whitespace=nowarn','-'],cwd=tmp,input=patch,check=True)
+        return p.read_bytes()
+
+def self_test():
+    base,new,markup,css,js=assets()
+    sample=(b'<head><script defer src="../../app.js?v=old"></script></head>'
+            b'<main data-default-spot="kugenuma">'+PANEL+b'<nav>old tabs</nav>'+ASIDE+
+            b'</aside></div>'+NOTE+b'old note</p><p>keep blog</p></main>')
+    result=transform(sample,'kugenuma',markup,'ks-graph-test.css','ks-graph-test.js','ks-graph-test-app.js')
+    require(b'keep blog' in result and result.count(b'id="ks-graphs"')==1,'Scope self-test failed')
+    require(variant(base,base,new)==new,'App self-test failed')
+    for bad in (sample+sample,sample.replace(ASIDE,b''),sample.replace(b'data-default-spot="kugenuma"',b'data-default-spot="taito"')):
+        try:transform(bad,'kugenuma',markup,'a.css','b.js','c.js')
+        except RuntimeError:continue
+        raise RuntimeError('Unsafe input accepted')
+    print('PASS exact scope, reversible graph HTML, source commit, malformed input guards',flush=True)
+
+def ftp():
+    conn=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=25)
+    conn.connect('ftp.lolipop.jp',21)
+    conn.login(os.environ['FTP_USER'],os.environ['FTP_PASSWORD'])
+    conn.prot_p()
+    return conn
+
+def get(conn,path,optional=False):
+    b=io.BytesIO()
+    try:conn.retrbinary('RETR '+ROOT+path,b.write)
+    except ftplib.error_perm as exc:
+        if optional and str(exc).startswith('550'):return None
+        raise
+    require(0<b.tell()<LIMIT,'Invalid FTP length: '+path)
+    return b.getvalue()
+
+def put(conn,path,data):
+    stage=path+'.ks-graph-'+uuid.uuid4().hex+'.tmp'
+    renamed=False
+    try:
+        conn.storbinary('STOR '+ROOT+stage,io.BytesIO(data))
+        require(get(conn,stage)==data,'Stage mismatch: '+path)
+        conn.rename(ROOT+stage,ROOT+path)
+        renamed=True
+    finally:
+        if not renamed:
+            try:conn.delete(ROOT+stage)
+            except ftplib.all_errors:pass
+    require(get(conn,path)==data,'FTP readback mismatch: '+path)
+
+def web(path,optional=False):
+    route=path.removesuffix('index.html') if path.endswith('index.html') else path
+    addr=SITE+route+'?ks_graph_verify='+uuid.uuid4().hex
+    try:
+        with urlopen(Request(addr,headers={'Cache-Control':'no-cache','User-Agent':'KantoGraphVerify/1.0'}),timeout=20) as r:
+            raw=r.read(LIMIT)
+            require(r.status==200 and r.url.split('?')[0]==SITE+route and 0<len(raw)<LIMIT,'Unsafe HTTP response: '+path)
+            return raw
+    except HTTPError as exc:
+        if optional and exc.code==404:return None
+        raise
+
+def verify_web(path,expected):
+    for i in range(4):
+        if web(path,optional=expected is None)==expected:return
+        time.sleep(2)
+    raise RuntimeError('Production byte verification failed: '+path)
+
+def public_read(conn,path,optional=False):
+    raw=get(conn,path,optional)
+    require(web(path,optional)==raw,'FTP and HTTPS differ: '+path)
+    return raw
+
+def main():
+    self_test()
+    if sys.argv[1:]==['--self-test']:return
+    mode=os.environ['MODE']
+    require(mode in ('preflight','publish'),'Bad mode')
+    require(os.environ['GITHUB_REF']=='refs/heads/main' and os.environ['APPROVED_SHA']==os.environ['GITHUB_SHA'],'Expected approved main')
+    base,new,markup,css,js=assets()
+    protected=('index.html','app.js','styles.css')
+    before={};after={};new_assets={}
+    css_path='ks-graphs-'+short(css)+'.css'
+    js_path='ks-graphs-'+short(js)+'.js'
+    new_assets.update({css_path:css,js_path:js})
+    with ftp() as conn:
+        keep={p:public_read(conn,p) for p in protected}
+        require(keep['app.js']==base,'Shared production app differs from approved baseline')
+        for slug in SPOTS:
+            path=f'spots/{slug}/index.html'
+            raw=public_read(conn,path)
+            _,old_path=app_tag(raw,slug)
+            old=keep['app.js'] if old_path=='app.js' else public_read(conn,old_path)
+            app=variant(old,base,new)
+            app_path='ks-graphs-app-'+short(app)+'.js'
+            new_assets[app_path]=app
+            before[path]=raw
+            after[path]=transform(raw,slug,markup,css_path,js_path,app_path)
+        for path,data in new_assets.items():
+            old=public_read(conn,path,optional=True)
+            require(old is None or old==data,'Asset name collision: '+path)
+            before[path]=old
+        after={**new_assets,**after}
+        backup=pathlib.Path('graph-rollback')
+        backup.mkdir(exist_ok=True)
+        for path,raw in before.items():
+            if raw is not None:
+                dest=backup/path
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                dest.write_bytes(raw)
+        (backup/'manifest.json').write_text(json.dumps({p:{'before':short(before[p]) if before[p] is not None else None,'after':short(after[p])} for p in after},indent=2))
+        print(f'PREFLIGHT OK: 9 pages + {len(new_assets)} versioned graph assets; shared app, CSS, data, blogs and homepage untouched',flush=True)
+        if mode=='preflight':return
+        touched=[]
+        try:
+            for path,data in after.items():
+                require(get(conn,path,optional=True)==before[path],'Concurrent edit: '+path)
+                if before[path]==data:continue
+                touched.append(path)
+                put(conn,path,data)
+            for path,data in after.items():verify_web(path,data)
+            for path,data in keep.items():verify_web(path,data)
+            print('PUBLISH OK: all 9 graph pages and versioned assets verified byte-for-byte',flush=True)
+        except Exception:
+            failures=[]
+            with ftp() as rollback:
+                for path in reversed(touched):
+                    try:
+                        current=get(rollback,path,optional=True)
+                        if current==after[path]:
+                            if before[path] is None:
+                                # Leave new assets if any dependent page could not be restored.
+                                require(not failures,'Dependent page rollback failed; asset retained')
+                                rollback.delete(ROOT+path)
+                            else:put(rollback,path,before[path])
+                        require(get(rollback,path,optional=True)==before[path],'Rollback mismatch: '+path)
+                    except Exception:failures.append(path)
+            print('Rollback '+('incomplete: '+', '.join(failures) if failures else 'verified via FTP'),flush=True)
+            raise
+
+if __name__=='__main__':
+    try:main()
+    except Exception as exc:
+        print(str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__,file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,52 @@
+name: Kyushu common graphs guarded publication
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/kyushu-common-graphs-20261214/**'
+      - '.github/workflows/kyushu-common-graphs-20261214.yml'
+  workflow_dispatch:
+    inputs:
+      source_pr_45_merged:
+        description: 'Confirm source PR #45 merged and approved'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: kyushu-lolipop-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check ops/kyushu-common-graphs-20261214/app.js
+      - run: python3 -E ops/kyushu-common-graphs-20261214/publish.py --check-only
+  publish:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.source_pr_45_merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish exactly the approved graph asset and 13 script URL changes
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: python3 -E ops/kyushu-common-graphs-20261214/publish.py
+      - name: Retain public file backup and candidate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyushu-graphs-backup-${{ github.run_id }}
+          path: build/kyushu-graphs-release/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,5 +1,5 @@
 """Kyushu-only graph publication via the existing chat-homepage FTPS bridge.
-Source: kyushu-surfer-ks PR #45, c2deb5e555f35791357cd42fc585ca85b903b0df.
+Source: kyushu-surfer-ks PR #45, da19fe41d60bee72aea45cbdfa6192b61f7e9469.
 Only the pinned JS and one script URL per 13 existing spot pages may change.
 """
 import argparse
@@ -19,7 +19,7 @@ DEST = "/kyushu"
 BASE = "https://kyushu.rss7.net/"
 ASSET = "assets/app.js"
 OLD_BLOB = "371d164502d85fbff1510d78f79425f5c5a913a1"
-NEW_BLOB = "e9191687062b35f6dc52faf37d740286f06672fe"
+NEW_BLOB = "204cfac56f88c5f0b172d9400cb502c3764e6a20"
 OLD = b'src="../../assets/app.js"'
 NEW = b'src="../../assets/app.js?v=ks-graphs-20261214"'
 SPOTS = ("kizakihama", "okuragahama", "keya", "aoshima", "eguchihama", "koigaura",
@@ -122,6 +122,27 @@ def verify_public(files):
         else:
             raise ValueError("public bytes differ: "+name)
 
+def rollback(user,password,attempted,old,new):
+    rollback_failed = []
+    with ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=30) as recovery:
+        recovery.connect(HOST,21)
+        recovery.login(user,password)
+        recovery.prot_p()
+        recovery.cwd(DEST)
+        if recovery.pwd().rstrip("/") != DEST:
+            raise ValueError("wrong remote root during rollback")
+        for name in reversed(attempted):
+            try:
+                current=remote_bytes(recovery,name)
+                if current==new[name]:
+                    replace_checked(recovery,name,new[name],old[name])
+                elif current!=old[name]:
+                    raise ValueError("concurrent edit during rollback")
+            except Exception:
+                rollback_failed.append(name)
+    if rollback_failed:
+        raise RuntimeError("rollback requires manual review: "+",".join(rollback_failed))
+
 def release(asset, folder):
     if os.getenv("CONFIRM_KYUSHU") != "kyushu.rss7.net":
         raise ValueError("target confirmation required")
@@ -148,19 +169,11 @@ def release(asset, folder):
                     print("FTPS verified:",name,flush=True)
             verify_public(new)
         except Exception:
-            print("Release failed; attempting guarded rollback",flush=True)
-            rollback_failed = []
-            for name in reversed(attempted):
-                try:
-                    current=remote_bytes(ftp,name)
-                    if current==new[name]:
-                        replace_checked(ftp,name,new[name],old[name])
-                    elif current!=old[name]:
-                        raise ValueError("concurrent edit during rollback")
-                except Exception:
-                    rollback_failed.append(name)
-            if rollback_failed:
-                raise RuntimeError("rollback requires manual review: "+",".join(rollback_failed))
+            print("Release failed; attempting guarded rollback using a new FTPS connection",flush=True)
+            # The publishing connection may be unusable after a transfer failure.
+            # Close it before establishing an independent, validated recovery session.
+            ftp.close()
+            rollback(user,password,attempted,old,new)
             verify_public(old)
             raise
     print("Kyushu-only graph release verified: 14 files",flush=True)
@@ -198,7 +211,28 @@ def check(asset, live_dir=None):
         pass
     else:
         raise AssertionError("unexpected asset accepted")
-    print("PASS pinned asset, 13 exact page replacements, idempotence, path and drift rejection",flush=True)
+    # Offline: prove recovery uses a new session, verifies its root, and restores
+    # in reverse order without overwriting unexpected concurrent edits.
+    from unittest.mock import MagicMock, patch
+    attempted=[ASSET,PAGES[0]]
+    old={name:b"old" for name in attempted}
+    new={name:b"new" for name in attempted}
+    with patch.object(ftplib,"FTP_TLS") as factory, patch(__name__+".remote_bytes",side_effect=lambda ftp,name:new[name]), patch(__name__+".replace_checked") as replace:
+        recovery=MagicMock()
+        factory.return_value.__enter__.return_value=recovery
+        recovery.pwd.return_value=DEST
+        rollback("test","test",attempted,old,new)
+        assert factory.call_count==1
+        recovery.cwd.assert_called_once_with(DEST)
+        assert [call.args[1] for call in replace.call_args_list]==list(reversed(attempted))
+        recovery.pwd.return_value="/wrong"
+        try:
+            rollback("test","test",attempted,old,new)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("wrong recovery root accepted")
+    print("PASS pinned asset, 13 exact page replacements, idempotence, path and drift rejection, fresh-session rollback",flush=True)
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()

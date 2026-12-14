@@ -103,10 +103,12 @@ function chartMarkup(data,day,rain=false,chosen=-1,now=Date.now()){
       ? [[fmt(wind[i],'cm',0),'#5bd0e1'],[fmt(wave[i],'mm',1),'#77b8f3']]
       : [[fmt(wave[i],'m',1),wave[i]>3?red:'#5bd0e1'],[fmt(wind[i],'m/s',1),wind[i]>15?red:'#ffad80']];
     svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+(rain?36:50)+'" y2="'+bottom+'" stroke="#f4efe6" stroke-dasharray="3 5" opacity=".7"/>';
+    svg+='<g data-selected-badges data-origin-x="'+tx+'">';
     labels.forEach(([label,fill],j)=>{
       const bx=tx+j*80;
       svg+='<rect x="'+bx+'" y="5" width="76" height="24" rx="4" fill="'+fill+'"/><text class="ks-selected-value" x="'+(bx+38)+'" y="21" text-anchor="middle" font-size="11" font-weight="700" fill="#082331">'+label+'</text>';
     });
+    svg+='</g>';
     if(wind[i]!==null)svg+='<circle cx="'+xx+'" cy="'+windY(wind[i])+'" r="4.5" fill="'+(rain?'#53D0DF':wind[i]>15?red:'#f67a3a')+'" stroke="#fff" stroke-width="1.5"/>';
   }
   if(rain&&day===0&&tide?.date===dateInJapan.format(now)&&nowHour>=4&&nowHour<=20){
@@ -210,7 +212,10 @@ function initForecast(group) {
     const link=document.createElement('a');link.href=url;link.textContent=name;
     el.replaceChildren('出典：',link,description);
   };
-  if(waveCredit?.matches('.forecast-note'))setCredit(waveCredit,'https://open-meteo.com/','Open-Meteo','（沖合モデル波高・気象予報。現地実測ではありません）');
+  if(waveCredit?.matches('.forecast-note')){
+    const shared=waveCredit.textContent.match(/[^。]*と同じ沖合格子を参照します。/)?.[0]?.trim()||'';
+    setCredit(waveCredit,'https://open-meteo.com/','Open-Meteo','（沖合モデル波高・気象予報。現地実測ではありません）'+(shared?' '+shared:''));
+  }
   const tideCredit=group.querySelector('.ks-tide-panel .forecast-note');
   setCredit(tideCredit,'https://www.data.jma.go.jp/kaiyou/db/tide/suisan/index.php','気象庁','（参考港の天文潮位・潮位表基準面・地点適合未検証）、Open-Meteo');
   const hourlyCells = group.querySelectorAll('[data-field]');
@@ -218,7 +223,18 @@ function initForecast(group) {
   const updateAxes=()=>{
     for(const scroller of scrollers){
       const svg=scroller.querySelector('svg.forecast-chart'),axis=svg?.querySelector('[data-fixed-axis]');
-      if(axis&&svg.getBoundingClientRect().width>0)axis.setAttribute('transform','translate('+(scroller.scrollLeft*728/svg.getBoundingClientRect().width)+' 0)');
+      if(axis&&svg.getBoundingClientRect().width>0){
+        const scale=728/svg.getBoundingClientRect().width;
+        const left=scroller.scrollLeft*scale;
+        axis.setAttribute('transform','translate('+left+' 0)');
+        const badges=svg.querySelector('[data-selected-badges]');
+        if(badges){
+          const origin=Number(badges.dataset.originX);
+          const min=left+50,max=Math.max(min,left+scroller.clientWidth*scale-160);
+          const desired=Math.min(max,Math.max(min,origin));
+          badges.setAttribute('transform','translate('+(desired-origin)+' 0)');
+        }
+      }
     }
   };
   let forecast;
@@ -292,6 +308,16 @@ function initForecast(group) {
 
   for(const scroller of scrollers)scroller.addEventListener('scroll',()=>{for(const other of scrollers)if(other!==scroller&&Math.abs(other.scrollLeft-scroller.scrollLeft)>1)other.scrollLeft=scroller.scrollLeft;updateAxes();},{passive:true});
   const chooseHour=hour=>{if(hours.includes(hour)){chosenHour=hour;render();}};
+  for(const scroller of scrollers){
+    scroller.setAttribute('aria-label','時間別グラフと表。左右矢印キーで時刻選択、HomeとEndで最初と最後の時刻に移動');
+    scroller.addEventListener('keydown',e=>{
+      if(e.target!==scroller||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+      e.preventDefault();
+      chooseHour(e.key==='Home'?4:e.key==='End'?20:Math.max(4,Math.min(20,chosenHour+(e.key==='ArrowRight'?1:-1))));
+      for(const view of scrollers)view.scrollLeft=Math.max(0,(chosenHour-6)*40);
+      updateAxes();
+    });
+  }
   bindChartSelection(chart,chooseHour);
   bindChartSelection(rain,chooseHour);
   for(const cell of hourlyCells)cell.addEventListener('click',()=>chooseHour(Number(cell.dataset.hour)));

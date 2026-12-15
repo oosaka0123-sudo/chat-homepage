@@ -54,6 +54,23 @@
       .catch(function () {});
   }
 
+  /* wide videos: /media/works/ の横長動画。見える位置に来たら読み込んで再生する */
+  var wides = Array.prototype.slice.call(document.querySelectorAll("video.wide-video[data-src]"));
+  if (wides.length && hasIO) {
+    var wio = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        var v = en.target;
+        if (en.isIntersecting) {
+          if (!v.dataset.loaded) { v.dataset.loaded = "1"; v.src = v.dataset.src; }
+          if (!reduce) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+        } else if (!v.paused) { v.pause(); }
+      });
+    }, { rootMargin: "200px 0px", threshold: 0.2 });
+    wides.forEach(function (v) { wio.observe(v); });
+  } else {
+    wides.forEach(function (v) { v.src = v.dataset.src; v.controls = true; });
+  }
+
   /* reveal */
   var rev = document.querySelectorAll(".reveal");
   if (hasIO && !reduce) {

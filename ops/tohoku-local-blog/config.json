@@ -1,0 +1,206 @@
+{
+  "schema_version": "tohoku-local-blog-config-v1",
+  "enabled": true,
+  "site": "https://tohoku.rss7.net",
+  "path": "local-blog",
+  "content_branch": "tohoku-local-blog",
+  "posts_path": "content/local-blog/posts",
+  "images_path": "content/local-blog/images",
+  "publish_hour_jst": 5,
+  "batch_max_days_ahead": 8,
+  "source_check_max_days": 9,
+  "blocked_slugs": [],
+  "areas": {
+    "misawa": {
+      "name": "三沢",
+      "region": "三陸・南部",
+      "towns": "青森県三沢市（三沢漁港・三沢駅周辺・六川目）",
+      "spots": [
+        "misawa"
+      ],
+      "art": "lighthouse"
+    },
+    "momoishi": {
+      "name": "百石・おいらせ",
+      "region": "三陸・南部",
+      "towns": "青森県おいらせ町（百石・下田）・八戸市",
+      "spots": [
+        "momoishi"
+      ],
+      "art": "pines"
+    },
+    "taneichi": {
+      "name": "種市・洋野",
+      "region": "三陸・南部",
+      "towns": "岩手県洋野町（種市・大野）・久慈市",
+      "spots": [
+        "taneichi"
+      ],
+      "art": "rocks"
+    },
+    "namiita": {
+      "name": "浪板・大槌",
+      "region": "三陸・南部",
+      "towns": "岩手県大槌町（浪板・吉里吉里）・山田町・釜石市",
+      "spots": [
+        "namiita"
+      ],
+      "art": "cliffs"
+    },
+    "koizumi": {
+      "name": "小泉・気仙沼",
+      "region": "宮城",
+      "towns": "宮城県気仙沼市（本吉町小泉・唐桑）・南三陸町",
+      "spots": [
+        "koizumi"
+      ],
+      "art": "lighthouse"
+    },
+    "shobutahama": {
+      "name": "菖蒲田浜・七ヶ浜",
+      "region": "宮城",
+      "towns": "宮城県七ヶ浜町・塩竈市・松島町",
+      "spots": [
+        "shobutahama"
+      ],
+      "art": "island"
+    },
+    "sendai-shinko": {
+      "name": "仙台新港・仙台",
+      "region": "宮城",
+      "towns": "宮城県仙台市（宮城野区・若林区）・多賀城市・名取市",
+      "spots": [
+        "sendai-shinko"
+      ],
+      "art": "lighthouse"
+    },
+    "kitaizumi": {
+      "name": "北泉・南相馬",
+      "region": "福島・いわき",
+      "towns": "福島県南相馬市（原町・小高・鹿島）・相馬市",
+      "spots": [
+        "kitaizumi"
+      ],
+      "art": "hills"
+    },
+    "iwasawa": {
+      "name": "岩沢・楢葉",
+      "region": "福島・いわき",
+      "towns": "福島県楢葉町・広野町・富岡町",
+      "spots": [
+        "iwasawa"
+      ],
+      "art": "rocks"
+    },
+    "yotsukura": {
+      "name": "四倉・いわき",
+      "region": "福島・いわき",
+      "towns": "福島県いわき市（四倉・小名浜・薄磯・久之浜）",
+      "spots": [
+        "yotsukura"
+      ],
+      "art": "lighthouse"
+    },
+    "shichiri-nagahama": {
+      "name": "七里長浜・津軽",
+      "region": "日本海",
+      "towns": "青森県つがる市・鰺ヶ沢町・五所川原市",
+      "spots": [
+        "shichiri-nagahama"
+      ],
+      "art": "pines"
+    },
+    "miyazawa": {
+      "name": "宮沢・男鹿",
+      "region": "日本海",
+      "towns": "秋田県男鹿市（宮沢・入道崎・男鹿温泉）・潟上市",
+      "spots": [
+        "miyazawa"
+      ],
+      "art": "cliffs"
+    },
+    "nishime": {
+      "name": "西目・由利本荘",
+      "region": "日本海",
+      "towns": "秋田県由利本荘市（西目・本荘）・にかほ市",
+      "spots": [
+        "nishime"
+      ],
+      "art": "pines"
+    },
+    "miyanoura": {
+      "name": "宮野浦・酒田",
+      "region": "日本海",
+      "towns": "山形県酒田市（宮野浦・山居倉庫周辺・飛島）・遊佐町",
+      "spots": [
+        "miyanoura"
+      ],
+      "art": "lighthouse"
+    },
+    "yunohama": {
+      "name": "湯野浜・鶴岡",
+      "region": "日本海",
+      "towns": "山形県鶴岡市（湯野浜温泉・加茂・羽黒）",
+      "spots": [
+        "yunohama"
+      ],
+      "art": "rocks"
+    },
+    "tohoku": {
+      "name": "東北の海",
+      "region": "東北全域",
+      "towns": "東北6県の海沿い全域",
+      "spots": [],
+      "art": "coast"
+    }
+  },
+  "regions": {
+    "三陸・南部": "sanriku",
+    "宮城": "miyagi",
+    "福島・いわき": "fukushima",
+    "日本海": "nihonkai",
+    "東北全域": "tohoku"
+  },
+  "rotation": [
+    "misawa",
+    "shobutahama",
+    "yotsukura",
+    "miyazawa",
+    "namiita",
+    "sendai-shinko",
+    "kitaizumi",
+    "yunohama",
+    "taneichi",
+    "koizumi",
+    "iwasawa",
+    "miyanoura",
+    "momoishi",
+    "nishime",
+    "shichiri-nagahama"
+  ],
+  "categories": {
+    "event": "イベント",
+    "gourmet": "グルメ",
+    "town": "街のニュース",
+    "season": "季節・自然",
+    "culture": "歴史・文化",
+    "ocean": "海と環境"
+  },
+  "weekday_categories": {
+    "1": "gourmet",
+    "2": "town",
+    "3": "event",
+    "4": "culture",
+    "5": "event",
+    "6": "season",
+    "7": "ocean"
+  },
+  "category_fallback_order": [
+    "event",
+    "season",
+    "gourmet",
+    "culture",
+    "town",
+    "ocean"
+  ]
+}

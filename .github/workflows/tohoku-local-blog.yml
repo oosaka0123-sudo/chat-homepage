@@ -1,0 +1,250 @@
+# 東北サーファーKS 地域ブログ（https://tohoku.rss7.net/local-blog/）
+# 部署: 1企画・4検査・5公開は localblog.py、3画像は image.py（Gemini、毎週まこの「はい」のあと手動で最大7枚）、
+# 6本番配信は publish.py。2取材・執筆は毎週土曜のルーティン（Claude）が翌週7本の記事JSONを用意し、
+# まこの「はい」のあと専用ブランチ tohoku-local-blog に push する。その push で content-branch のワークフローが
+# このワークフローを main で起動する。記事は日付の日本時間05:00まで出さない（予約公開）。
+# 書くのは /local-blog/ 以下だけ。東北サイトの既存ページ（メニュー・フッターの「地域ブログ」、地点・ガイドページの
+# 「関連記事」欄）は東北のリポジトリ側にあり、東北の配信（Tohoku CMS daily / forecast refresh）には触れない。
+name: Tohoku local blog
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/tohoku-local-blog/**', '.github/workflows/tohoku-local-blog.yml']
+  schedule:
+    - cron: '1 20 * * *'   # 05:01 JST, today's post goes live
+    - cron: '53 * * * *'   # every hour: sync and self-heal
+  # GitHub often skips or delays the cron above by hours (the Okinawa blog had no 05:01 run on 12/15 and 12/16).
+  # The Kanto BEST9 job is started from outside every 1.5–3 hours and runs reliably through the night,
+  # so each time it ends this run syncs too (same as the Okinawa local blog, chat-homepage PR 204).
+  workflow_run:
+    workflows: ['Kanto BEST9 100-char articles and model JSON to Lolipop']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      batch_posts:
+        description: 'まこが週の確認で「はい」と答えた記事ID（カンマ区切り、最大7）。画像を1枚ずつ作る（有料、1枚約3円）。空なら画像なし'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# A run that makes paid images has its own group, so a newer hourly or post-deploy run waiting in line
+# can never replace it. Writing to the server is serialized by the publish job's own group.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request' && format('tohoku-local-blog-pr-{0}', github.event.pull_request.number)
+    || (github.event_name == 'workflow_dispatch' && inputs.batch_posts != '' && 'tohoku-local-blog-images-run')
+    || 'tohoku-local-blog-run' }}
+  cancel-in-progress: false
+
+env:
+  CONTENT_BRANCH: tohoku-local-blog
+  PILLOW: pillow==11.3.0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      content: ${{ steps.content.outputs.exists }}
+      valid: ${{ steps.validate.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check "$PILLOW"
+          python3 -E ops/tohoku-local-blog/test_local_blog.py
+          node --check ops/tohoku-local-blog/local-blog.js
+          node --check ops/tohoku-local-blog/cards.js
+      - name: Read the content branch
+        id: content
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$CONTENT_BRANCH" >/dev/null; then
+            git clone --quiet --depth 1 --branch "$CONTENT_BRANCH" "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/content"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p "$RUNNER_TEMP/content/content/local-blog/posts"
+            echo "::notice::The content branch does not exist yet; building an empty blog."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 4. 検査部 — check every post, and the coming week's posts as one batch
+        id: validate
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          posts="$RUNNER_TEMP/content/content/local-blog/posts"
+          python3 -E ops/tohoku-local-blog/localblog.py validate --dir="$posts"
+          new=()
+          for i in 0 1 2 3 4 5 6 7 8; do
+            day=$(TZ=Asia/Tokyo date -d "+$i day" +%F)
+            for f in "$posts"/"$day"-*.json; do
+              [ -e "$f" ] && new+=("--new=$f")
+            done
+          done
+          if [ "${#new[@]}" -gt 0 ]; then
+            python3 -E ops/tohoku-local-blog/localblog.py validate --dir="$posts" --batch "${new[@]}"
+          fi
+      - name: 1. 企画部 — today's plan
+        run: python3 -E ops/tohoku-local-blog/localblog.py plan --dir="$RUNNER_TEMP/content/content/local-blog/posts"
+      - name: 5. 公開部 — build (posts with problems are left out)
+        run: |
+          set -euo pipefail
+          python3 -E ops/tohoku-local-blog/localblog.py build "$RUNNER_TEMP/site" \
+            --dir="$RUNNER_TEMP/content/content/local-blog/posts" --images="$RUNNER_TEMP/content/content/local-blog/images"
+      - name: Read-only plan against the live site (no secrets)
+        if: github.event_name == 'pull_request'
+        run: python3 -E ops/tohoku-local-blog/publish.py plan "$RUNNER_TEMP/site"
+
+  image:
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      needs.test.outputs.content == 'true' && inputs.batch_posts != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write   # commits only to the content branch tohoku-local-blog, never to main
+    concurrency:
+      group: tohoku-local-blog-image
+      cancel-in-progress: false
+    steps:
+      - name: Skip without an API key
+        id: key
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::notice::GEMINI_API_KEY is not set; posts keep their SVG illustration."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ready == 'true'
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ready == 'true'
+        with:
+          ref: tohoku-local-blog
+          path: blog-branch
+      - name: 3. 画像部 — reserve one image per approved post before any paid call
+        if: steps.key.outputs.ready == 'true'
+        id: reserve
+        env:
+          BATCH_POSTS: ${{ inputs.batch_posts }}
+        run: |
+          set -euo pipefail
+          [[ "$BATCH_POSTS" =~ ^[0-9a-z,\ -]{1,600}$ ]]
+          python3 -m pip install --quiet --disable-pip-version-check "$PILLOW"
+          posts="$(python3 -E ops/tohoku-local-blog/image.py reserve-batch --dir=blog-branch/content/local-blog/posts \
+            --images=blog-branch/content/local-blog/images --posts="$BATCH_POSTS")"
+          list="$(printf '%s\n' "$posts" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+$' | paste -sd, - || true)"
+          echo "posts=$list" >> "$GITHUB_OUTPUT"
+          if [ -n "$list" ]; then
+            cd blog-branch
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add content/local-blog/images/ledger.json
+            git commit -m "Reserve hero images for $list"
+            # If this push fails (someone else pushed), stop before any paid call.
+            git push origin HEAD:tohoku-local-blog
+          fi
+      - name: Generate the images (paid, Flex, one per post)
+        if: steps.reserve.outputs.posts != ''
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POSTS: ${{ steps.reserve.outputs.posts }}
+        run: |
+          set -euo pipefail
+          IFS=, read -ra ids <<< "$POSTS"
+          for id in "${ids[@]}"; do
+            result="$(python3 -E ops/tohoku-local-blog/image.py generate --dir=blog-branch/content/local-blog/posts \
+              --images=blog-branch/content/local-blog/images --post="$id")"
+            echo "$id: $result"
+          done
+      - name: Save the results on the content branch
+        if: steps.reserve.outputs.posts != '' && always()
+        env:
+          POSTS: ${{ steps.reserve.outputs.posts }}
+        run: |
+          set -euo pipefail
+          cd blog-branch
+          git add content/local-blog/images
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Hero image results for $POSTS"
+          git push origin HEAD:tohoku-local-blog
+
+  publish:
+    needs: [test, image]
+    if: >-
+      always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.test.result == 'success' && (needs.image.result == 'success' || needs.image.result == 'skipped' || needs.image.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: tohoku-local-blog-publication
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Started just before 05:00 JST? Wait until today's post may go live
+        run: |
+          set -euo pipefail
+          now=$(TZ=Asia/Tokyo date +%s)
+          five=$(TZ=Asia/Tokyo date -d "$(TZ=Asia/Tokyo date +%F) 05:00:30" +%s)
+          wait=$(( five - now ))
+          if [ "$wait" -gt 0 ] && [ "$wait" -le 1230 ]; then
+            echo "Waiting ${wait}s until 05:00 JST so today's post goes out in this run."
+            sleep "$wait"
+          fi
+      - name: Read the content branch (with the images, if any)
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$CONTENT_BRANCH" >/dev/null; then
+            git clone --quiet --depth 1 --branch "$CONTENT_BRANCH" "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/content"
+          else
+            mkdir -p "$RUNNER_TEMP/content/content/local-blog/posts"
+          fi
+      - name: Read the site's current header and footer (falls back to the saved copy)
+        run: |
+          curl --fail --silent --show-error --proto '=https' --max-time 20 -H 'Cache-Control: no-cache' \
+            "https://tohoku.rss7.net/spots/?tlb=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/shell.html" || rm -f "$RUNNER_TEMP/shell.html"
+      - name: 5. 公開部 — build
+        run: |
+          set -euo pipefail
+          shell=()
+          [ -s "$RUNNER_TEMP/shell.html" ] && shell=("--shell=$RUNNER_TEMP/shell.html")
+          python3 -E ops/tohoku-local-blog/localblog.py build "$RUNNER_TEMP/site" "${shell[@]}" \
+            --dir="$RUNNER_TEMP/content/content/local-blog/posts" --images="$RUNNER_TEMP/content/content/local-blog/images"
+      - name: 6. 本番配信部 — sync local-blog/ to Lolipop with backup and checks
+        env:
+          CHAT_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          CHAT_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_TOHOKU: tohoku.rss7.net
+          TLB_BACKUP_DIR: ${{ runner.temp }}/backup
+        run: python3 -E ops/tohoku-local-blog/publish.py publish "$RUNNER_TEMP/site"
+      - name: Keep the backup of replaced files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tohoku-local-blog-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/backup
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Report a post that failed the checks
+        if: needs.test.outputs.valid == 'failure'
+        run: |
+          echo "::error::A post on the content branch failed the checks and was not published. See the test job's check step."
+          exit 1

@@ -1,0 +1,57 @@
+/* 東北サーファーKS 地域ブログ。.tlb- で始まるクラスだけを使い、サイト共通の見た目（styles.css の色・ヘッダー・フッター）には触れない。 */
+.tlb{width:100%;max-width:56rem;margin:0 auto;padding:.5rem 0 2rem;box-sizing:border-box;color:var(--text,#f4efe6);font-family:"Yu Gothic","Hiragino Kaku Gothic ProN",system-ui,sans-serif}
+.tlb *,.tlb-block *{box-sizing:border-box}
+.tlb a,.tlb-block a{color:#7de2f5}
+.tlb section{background:none;border:0;border-radius:0;padding:0;margin:0}
+.tlb .tlb-related{margin-top:2rem;padding-top:1.25rem;border-top:1px solid var(--line,rgba(172,207,222,.22))}
+.tlb-crumbs{font-size:.8125rem;color:var(--muted,#8fb5c4);margin:.25rem 0 1rem}
+.tlb-crumbs a{color:var(--muted,#8fb5c4)}
+.tlb-hero h1,.tlb-article h1{font-family:"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP",serif;font-weight:500;font-size:clamp(1.45rem,5.4vw,2.1rem);line-height:1.35;letter-spacing:-.02em;margin:.25rem 0 .75rem}
+.tlb-kicker{margin:0;color:var(--wave,#f45d43);font-size:.75rem;letter-spacing:.14em;font-weight:700}
+.tlb-hero p,.tlb-article p{line-height:1.85;margin:0 0 1rem}
+.tlb-filters{display:flex;gap:.5rem;overflow-x:auto;padding:.25rem 0 .75rem;scrollbar-width:none}
+.tlb-filters::-webkit-scrollbar{display:none}
+.tlb-filter{flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;padding:0 .9rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:999px;color:var(--text,#f4efe6)!important;text-decoration:none;font-size:.875rem;background:var(--panel,#0a2937)}
+.tlb-filter[aria-pressed="true"]{background:var(--wave,#f45d43);border-color:var(--wave,#f45d43);color:#fff!important;font-weight:700}
+.tlb-status{min-height:1.2em;margin:0 0 .5rem;font-size:.8125rem;color:var(--muted,#8fb5c4)}
+.tlb-list{list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))}
+.tlb-item[hidden]{display:none}
+.tlb-card{display:flex;flex-direction:column;height:100%;background:var(--panel,#0a2937);border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.875rem;overflow:hidden;text-decoration:none;color:var(--text,#f4efe6)!important}
+.tlb-card img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;background:#0f3546}
+.tlb-card-body{display:flex;flex-direction:column;gap:.4rem;padding:.85rem .95rem 1rem}
+.tlb-card-title{margin:0;font-size:1.02rem;line-height:1.5}
+.tlb-desc{font-size:.85rem;line-height:1.65;color:var(--muted,#8fb5c4)}
+.tlb-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .6rem;font-size:.75rem;color:var(--muted,#8fb5c4);margin:0}
+.tlb-tag{color:#ffd0c6!important;font-weight:700;text-decoration:none}
+.tlb-cat{padding:.05rem .5rem;border-radius:999px;background:rgba(45,114,129,.45);color:#dff3f8}
+.tlb-empty,.tlb-note{font-size:.8125rem;line-height:1.75;color:var(--muted,#8fb5c4)}
+.tlb-note{margin:1.25rem 0;padding:.75rem .9rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem}
+.tlb-figure{margin:0 0 1rem}
+.tlb-figure img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:.875rem;background:#0f3546}
+.tlb-article h2{font-size:1.15rem;line-height:1.5;margin:1.75rem 0 .6rem;padding-left:.6rem;border-left:4px solid var(--wave,#f45d43)}
+.tlb-lead p{font-size:1.02rem}
+.tlb-facts{display:grid;gap:0;margin:1rem 0;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;overflow:hidden}
+.tlb-facts div{display:grid;grid-template-columns:7rem 1fr;gap:.75rem;padding:.6rem .8rem;border-top:1px solid var(--line,rgba(172,207,222,.22))}
+.tlb-facts div:first-child{border-top:0}
+.tlb-facts dt{color:var(--muted,#8fb5c4);font-size:.8125rem}
+.tlb-facts dd{margin:0;line-height:1.6}
+.tlb-sources ol{padding-left:1.25rem;line-height:1.7;font-size:.875rem}
+.tlb-sources li{margin:.35rem 0;overflow-wrap:anywhere}
+.tlb-sources span{color:var(--muted,#8fb5c4)}
+.tlb-spot-links{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.25rem 0}
+.tlb-spot-links a,.tlb-more{display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;text-decoration:none;background:var(--panel,#0a2937)}
+.tlb-related h2{font-size:1.15rem;margin:0 0 .35rem}
+.tlb-related .tlb-block-lead a{color:#ffd0c6}
+.tlb-back{margin:1.5rem 0 0}
+.tlb-block{color:var(--text,#f4efe6)}
+.tlb-block h2{margin:0 0 .35rem;font-size:1.15rem}
+.tlb-block .tlb-list{list-style:none;margin:0;padding:0}
+.tlb-block .tlb-item{margin:0}
+.tlb-block-lead{margin:0 0 .85rem;font-size:.85rem;color:var(--muted,#8fb5c4);line-height:1.7}
+.tlb-block-list:empty{display:none}
+.tlb-block .tlb-more{margin-top:1rem}
+.tlb-share{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:1.5rem 0}
+.tlb-share-button{display:inline-flex;align-items:center;gap:.45rem;min-height:44px;padding:0 1rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;background:var(--panel,#0a2937);color:var(--text,#f4efe6);font:inherit;font-size:.875rem;cursor:pointer}
+.tlb-share-button:hover,.tlb-share-button:focus-visible{border-color:var(--wave,#f45d43)}
+.tlb-share [data-tlb-share-status]{font-size:.8125rem;color:var(--muted,#8fb5c4)}
+@media (max-width:40rem){.tlb-card-body{padding:.75rem .85rem .9rem}.tlb-list{grid-template-columns:1fr}.tlb-facts div{grid-template-columns:5.5rem 1fr}}

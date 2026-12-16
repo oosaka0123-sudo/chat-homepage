@@ -102,6 +102,20 @@ class PreviousJstEdition(RuntimeError):
     """A fresh artifact still represents the immediately previous JST day."""
 
 
+class NewJstEditionPending(RuntimeError):
+    """Only the previous JST day's build exists after all retries."""
+
+
+# Just after JST midnight the Kanto Pages build for the new day can take a few
+# hours to appear. Until this hour the previous edition stays live and the run
+# ends without an alarm; after it, a missing new edition fails as before.
+ROLLOVER_GRACE_HOURS = 4
+
+def in_rollover_grace(now=None):
+    now = now if now is not None else dt.datetime.now(dt.timezone.utc)
+    return now.astimezone(JST).hour < ROLLOVER_GRACE_HOURS
+
+
 def ensure_valid(source, now=None):
     now = now if now is not None else dt.datetime.now(dt.timezone.utc)
     model=json.loads(source['data/model-ranking.json'].decode('utf-8'))
@@ -147,12 +161,55 @@ def marker_pattern(id):
     raw=id.encode()
     return re.compile(rb'<!-- KS-MODEL:'+raw+rb':START -->.*?<!-- KS-MODEL:'+raw+rb':END -->',re.S)
 
-def ftp(lines):
+FTP_RETRY_DELAYS=(60,120)
+
+def ftp(lines, run=subprocess.run, pause=time.sleep, attempts=3, warn=print):
     common=['set cmd:fail-exit true','set ftp:ssl-force true','set ftp:ssl-protect-data true',
             'set ssl:verify-certificate true','set ftp:passive-mode true','set net:timeout 20','set net:max-retries 3',
             'open -u "'+FTP_USER+'","'+FTP_PASSWORD+'" ftp.lolipop.jp']
-    p=subprocess.run(['lftp'],input='\n'.join(common+lines+['bye'])+'\n',text=True,capture_output=True,timeout=420)
-    if p.returncode: raise RuntimeError('FTPS transfer failed (exit '+str(p.returncode)+')')
+    script='\n'.join(common+lines+['bye'])+'\n'
+    for attempt in range(attempts):
+        try:
+            p=run(['lftp'],input=script,text=True,capture_output=True,timeout=300)
+            code,detail=p.returncode,(p.stderr or '')+(p.stdout or '')
+        except subprocess.TimeoutExpired:
+            code,detail=124,'lftp timed out'
+        if not code:
+            return
+        warn(f'::warning::FTPS attempt {attempt+1}/{attempts} failed (exit {code}): {redact(detail)}', flush=True)
+        if attempt+1<attempts:
+            pause(FTP_RETRY_DELAYS[min(attempt,len(FTP_RETRY_DELAYS)-1)])
+    raise RuntimeError('FTPS transfer failed (exit '+str(code)+')')
+
+def redact(text):
+    """Last few lftp lines for diagnosis, never the account name or password."""
+    for secret in (FTP_PASSWORD,FTP_USER):
+        if secret: text=text.replace(secret,'***')
+    lines=[x.strip() for x in text.splitlines() if x.strip()]
+    return ' | '.join(lines[-4:])[:600] or 'no lftp output'
+
+def ftp_self_test():
+    global FTP_USER,FTP_PASSWORD
+    saved=(FTP_USER,FTP_PASSWORD)
+    FTP_USER,FTP_PASSWORD='user-x','pass-y'
+    try:
+        class R:
+            def __init__(self,code): self.returncode=code; self.stderr='open -u user-x,pass-y: 421 Too many connections'; self.stdout=''
+        codes=iter([1,0]); warns=[]; pauses=[]
+        ftp(['ls'],run=lambda *a,**k:R(next(codes)),pause=pauses.append,warn=lambda m,**k:warns.append(m))
+        assert pauses==[FTP_RETRY_DELAYS[0]] and len(warns)==1
+        assert 'pass-y' not in warns[0] and 'user-x' not in warns[0] and '421' in warns[0]
+        warns.clear(); pauses.clear()
+        try:
+            ftp(['ls'],run=lambda *a,**k:R(1),pause=pauses.append,warn=lambda m,**k:warns.append(m))
+        except RuntimeError as exc:
+            assert 'FTPS transfer failed' in str(exc)
+        else:
+            raise AssertionError('Exhausted FTPS retries must fail')
+        assert len(warns)==3 and len(pauses)==2
+    finally:
+        FTP_USER,FTP_PASSWORD=saved
+    print('PASS: FTPS bounded retry, redacted diagnostics and fail-closed exhaustion')
 
 def live_fetch(rel,salt):
     p=rel.removesuffix('index.html') if rel=='index.html' or rel.endswith('/index.html') else rel
@@ -540,7 +597,7 @@ def wait_for_valid_source(select=selected_build, read=read_source, validate=ensu
         return wait_for_build(check,pause,attempts,delay,warn)
     except RuntimeError as exc:
         if rejected and str(exc).startswith('No successful current-main Pages build after retries'):
-            raise RuntimeError(f'No current JST edition after retries; prior production preserved. {list(rejected.values())[-1]}') from exc
+            raise NewJstEditionPending(f'No current JST edition after retries; prior production preserved. {list(rejected.values())[-1]}') from exc
         raise
 
 
@@ -590,11 +647,21 @@ def rollover_self_test():
     else:
         raise AssertionError('Unrelated validation failure was hidden')
     assert not delays
+    try:
+        wait_for_valid_source(lambda:{'id':1},read,validate,delays.append,2,1,quiet)
+    except NewJstEditionPending:
+        pass
+    else:
+        raise AssertionError('Previous-edition exhaustion must be distinguishable')
+    utc=lambda h,m=0:dt.datetime(2026,12,16,h,m,tzinfo=dt.timezone.utc)
+    assert in_rollover_grace(utc(15,20)) and in_rollover_grace(utc(18,59))
+    assert not in_rollover_grace(utc(19,0)) and not in_rollover_grace(utc(21,0))
     print('PASS: JST rollover replacement, exhaustion and immediate unrelated failure')
 
 
 def self_test():
     rollover_self_test()
+    ftp_self_test()
     regional_self_test()
     title_self_test()
     metadata_self_test()
@@ -712,7 +779,13 @@ def main():
     if sys.argv[1:]==['--self-test']:
         return
     assert TOKEN and FTP_USER and FTP_PASSWORD, 'Existing action token and FTPS secrets required'
-    r, source=wait_for_valid_source()
+    try:
+        r, source=wait_for_valid_source()
+    except NewJstEditionPending as exc:
+        if not in_rollover_grace():
+            raise
+        print(f'::notice::New JST edition not built yet; previous edition kept live, a later run will publish. {exc}')
+        return
     print('Using exact verified source Pages run',r['id'],'commit',r['head_sha'][:12])
     with tempfile.TemporaryDirectory(prefix='kanto-model-lolipop-') as wd:
         guarded_sync(source,Path(wd))

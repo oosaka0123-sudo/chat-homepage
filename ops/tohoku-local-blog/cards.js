@@ -1,6 +1,7 @@
-/* 東北サーファーKS 地域ブログの「関連記事」。地点ページ・ガイドページのフッターの手前に置いた
+/* 東北サーファーKS 地域ブログの記事カード。地点ページ・ガイドページのフッターの手前に置いた
    <section data-tlb-cards data-region="地域の英字名" data-spot="地点ID" hidden> に、同じ地域の新しい記事を4件まで並べる。
-   記事が無い・読めないときは何も出さない（section は隠れたまま）。 */
+   トップページの <section data-tlb-cards data-region="all" data-limit="4" hidden> には、全地域の新着記事を新しい順に
+   data-limit 件（1〜6、既定4）並べる。記事が無い・読めないときは何も出さない（section は隠れたまま）。 */
 (function () {
   "use strict";
   function el(tag, cls, text) {
@@ -45,12 +46,14 @@
       var list = block.querySelector("[data-tlb-cards-list]");
       if (!list || list.getAttribute("data-done")) return;
       var region = block.getAttribute("data-region") || "", spot = block.getAttribute("data-spot") || "";
-      var picked = doc.posts.filter(function (p) { return region && p.region_slug === region; });
+      var all = region === "all", limit = parseInt(block.getAttribute("data-limit") || "4", 10);
+      if (!(limit >= 1 && limit <= 6)) limit = 4;
+      var picked = doc.posts.filter(function (p) { return all || (region && p.region_slug === region); });
       picked.sort(function (a, b) {
         var sa = (a.spots || []).indexOf(spot) >= 0 ? 0 : 1, sb = (b.spots || []).indexOf(spot) >= 0 ? 0 : 1;
         return sa - sb || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
       });
-      picked.slice(0, 4).forEach(function (p) { var c = card(p); if (c) list.appendChild(c); });
+      picked.slice(0, limit).forEach(function (p) { var c = card(p); if (c) list.appendChild(c); });
       list.setAttribute("data-done", "1");
       if (list.children.length) block.hidden = false;
     });

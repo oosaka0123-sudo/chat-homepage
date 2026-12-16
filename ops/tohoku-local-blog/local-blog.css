@@ -50,6 +50,8 @@
 .tlb-block-lead{margin:0 0 .85rem;font-size:.85rem;color:var(--muted,#8fb5c4);line-height:1.7}
 .tlb-block-list:empty{display:none}
 .tlb-block .tlb-more{margin-top:1rem}
+.tlb-home .tlb-desc{display:none}
+.tlb-home .tlb-card-title{font-size:1.05rem}
 .tlb-share{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:1.5rem 0}
 .tlb-share-button{display:inline-flex;align-items:center;gap:.45rem;min-height:44px;padding:0 1rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;background:var(--panel,#0a2937);color:var(--text,#f4efe6);font:inherit;font-size:.875rem;cursor:pointer}
 .tlb-share-button:hover,.tlb-share-button:focus-visible{border-color:var(--wave,#f45d43)}

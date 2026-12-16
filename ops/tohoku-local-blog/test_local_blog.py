@@ -218,6 +218,10 @@ def test_related_posts():
     js = (HERE / "cards.js").read_text(encoding="utf-8")
     ok("data-tlb-cards" in js and "region_slug" in js and "block.hidden = false" in js and lb.INDEX_SCHEMA in js,
        "cards.js fills the site's 関連記事 block with the same region's posts and shows it only when there are posts")
+    ok('region === "all"' in js and "data-limit" in js and "picked.slice(0, limit)" in js,
+       "cards.js also fills the top page's block with the newest posts of every region, up to data-limit")
+    css = (HERE / "local-blog.css").read_text(encoding="utf-8")
+    ok(".tlb-home .tlb-desc{display:none}" in css, "the top page's cards show the image and the title only")
 
 
 def test_escaping():

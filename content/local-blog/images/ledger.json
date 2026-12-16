@@ -1,0 +1,34 @@
+{
+  "post:2026-12-16-sendai-hikari-no-pageant": {
+    "post": "2026-12-16-sendai-hikari-no-pageant",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-16"
+  },
+  "post:2026-12-17-hachinohe-hacchi-christmas": {
+    "post": "2026-12-17-hachinohe-hacchi-christmas",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-16"
+  },
+  "post:2026-12-18-aquamarine-winter-sanma-blue": {
+    "post": "2026-12-18-aquamarine-winter-sanma-blue",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-16"
+  },
+  "post:2026-12-19-kanchokai-sake-campaign": {
+    "post": "2026-12-19-kanchokai-sake-campaign",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-16"
+  }
+}

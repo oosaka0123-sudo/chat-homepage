@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Publish the Kanto local blog (/blog/) and model profile (/model/) to Lolipop.
+"""Publish the Kanto local blog (/blog/), model profile (/model/) and LINE community to Lolipop.
 
 Source: the newest successful Kanto Pages build of the current kanto-surfer-ks main.
 Scope: blog/** (post pages and each post's optional hero.webp illustration), model/index.html, three model photos, the share-button assets
-(page-share.css/js), the app manifest these pages link (kanto.webmanifest) and the
-blog/model
-lines of sitemap.xml. Nothing else on the live site is read for writing or changed.
+(page-share.css/js), the app manifest these pages link (kanto.webmanifest) the
+optional line/index.html and media/line-community.jpg, and blog/model/LINE lines of sitemap.xml. Nothing else on the live site is read for writing or changed.
 
 Safety:
 - Never deletes a remote file or directory (only this run's own temporary files).
@@ -39,6 +38,8 @@ POST = re.compile(r"blog/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)/index\.htm
 # A post's generated illustration (kanto-surfer-ks scripts/local_blog_image.php), next to its page.
 HERO = re.compile(r"blog/(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*)/hero\.webp")
 MAX_HERO = 500_000
+LINE_PAGE = "line/index.html"
+LINE_IMAGE = "media/line-community.jpg"
 MODEL_PAGE = "model/index.html"
 MODEL_PHOTOS = ("media/model-cafe.jpg", "media/model-sea.jpg", "media/model-wax.jpg")
 SHARE_ASSETS = ("page-share.css", "page-share.js")
@@ -59,7 +60,7 @@ def need(condition, message):
 
 def managed_rel(rel):
     """Only these remote paths may ever be written by this publisher."""
-    return (rel in (BLOG_INDEX, MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
+    return (rel in (BLOG_INDEX, MODEL_PAGE, LINE_PAGE, LINE_IMAGE, SITEMAP) or rel in MODEL_PHOTOS
             or rel in SHARE_ASSETS or rel == MANIFEST or POST.fullmatch(rel) is not None
             or HERO.fullmatch(rel) is not None)
 
@@ -91,7 +92,7 @@ def read_source(run):
     with model.source_artifact(run) as archive:
         for m in archive.getmembers():
             rel = m.name[2:] if m.name.startswith("./") else m.name
-            if (rel.startswith("blog/") or rel in (MODEL_PAGE, SITEMAP) or rel in MODEL_PHOTOS
+            if (rel.startswith("blog/") or rel in (MODEL_PAGE, LINE_PAGE, LINE_IMAGE, SITEMAP) or rel in MODEL_PHOTOS
                     or rel in SHARE_ASSETS or rel == MANIFEST):
                 if m.isdir():
                     continue
@@ -155,6 +156,13 @@ def validate_source(files):
                  for i in data["icons"]), "Unexpected app manifest")
 
     urls = sitemap_urls(files[SITEMAP])
+    has_line = LINE_PAGE in files
+    need(has_line == (LINE_IMAGE in files) == (BASE + "line/" in urls), "Incomplete LINE release")
+    if has_line:
+        text = html(LINE_PAGE, BASE + "line/")
+        need(text.count('href="https://line.me/ti/g2/') == 3 and LINE_IMAGE in text, "Invalid LINE page")
+        image = files[LINE_IMAGE]
+        need(image.startswith(b"\xff\xd8\xff") and 1000 <= len(image) <= 1000000, "Invalid LINE image")
     source_posts = [u for u in urls if u.startswith(BASE + "blog/") and u != BASE + "blog/"]
     need(BASE + "blog/" in urls and BASE + "model/" in urls, "Source sitemap lacks blog or model")
     need(sorted(source_posts) == sorted(BASE + route(rel) for rel in posts),
@@ -195,14 +203,15 @@ def missing_assets(stage, exists):
 # ---------------------------------------------------------------- plan
 
 def is_managed_url(url):
-    return url == BASE + "model/" or url.startswith(BASE + "blog/")
+    return url in (BASE + "model/", BASE + "line/") or url.startswith(BASE + "blog/")
 
 
-def patch_sitemap(live, post_urls):
-    """Rewrite only the blog/model lines; every other live line stays byte-identical."""
+def patch_sitemap(live, post_urls, include_line=False):
+    """Rewrite only the blog/model/LINE lines; every other live line stays byte-identical."""
     before = sitemap_urls(live)
     keep = [u for u in before if not is_managed_url(u)]
-    desired = keep + [BASE + "model/", BASE + "blog/"] + list(post_urls)
+    community = [BASE + "line/"] if include_line or BASE + "line/" in before else []
+    desired = keep + community + [BASE + "model/", BASE + "blog/"] + list(post_urls)
     if before == desired:
         return live
     out = live
@@ -249,16 +258,22 @@ def plan(files, post_urls, live_sitemap):
         rel = url[len(BASE):] + "index.html"
         need(POST.fullmatch(rel) is not None, "Unexpected live blog URL: " + url)
         stage[rel] = withdrawn_page()
-    stage[SITEMAP] = patch_sitemap(live_sitemap, post_urls)
+    if LINE_PAGE in files:
+        stage[LINE_IMAGE] = files[LINE_IMAGE]
+        stage[LINE_PAGE] = files[LINE_PAGE]
+    stage[SITEMAP] = patch_sitemap(live_sitemap, post_urls, LINE_PAGE in files)
     need(all(managed_rel(rel) for rel in stage), "Stage outside allowlist")
     return stage
 
 
 def upload_order(rels):
     """Content first, then the blog index, the sitemap last."""
-    rank = lambda rel: (3 if rel == SITEMAP else 2 if rel == BLOG_INDEX
-                        else 0 if rel in SHARE_ASSETS or rel == MANIFEST or HERO.fullmatch(rel) else 1, rel)
-    return sorted(rels, key=rank)
+    def rank(rel):
+        if rel in SHARE_ASSETS or rel in (LINE_IMAGE, MANIFEST) or HERO.fullmatch(rel):
+            return 0
+        return {LINE_PAGE: 1, BLOG_INDEX: 3, SITEMAP: 4}.get(rel, 2)
+
+    return sorted(rels, key=lambda rel: (rank(rel), rel))
 
 
 # ---------------------------------------------------------------- live I/O

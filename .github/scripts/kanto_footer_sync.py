@@ -14,6 +14,13 @@ import kanto_model_sync as model
 
 PAGES = ("index.html",) + tuple(f"{kind}/{slug}/index.html" for kind in ("spots", "guides") for slug in model.SLUGS) + tuple(f"{slug}/index.html" for slug in ("about", "contact", "privacy", "contact/thanks", "app"))
 LINKS = (("/blog/", "地域ブログ"), ("/about/", "サイト概要"), ("/model/", "モデル紹介"), ("/contact/", "お問い合わせ"), ("/privacy/", "プライバシー"), ("/app/", "アプリとして追加"))
+WITH_LINE = LINKS[:1] + (("/line/", "サーフィン仲間募集"),) + LINKS[1:]
+
+
+def absolute(items):
+    return tuple((urljoin(sync.BASE, href), label) for href, label in items)
+
+
 FOOT = re.compile(r'<footer class="site-footer">.*?</footer>', re.S)
 NAV = re.compile(r'<nav class="trust-links" aria-label="サイト情報">.*?</nav>', re.S)
 LINK = re.compile(r'<a href="([^"]+)">([^<]+)</a>')
@@ -41,7 +48,7 @@ def nav_of(rel, raw):
     expected = tuple((urljoin(sync.BASE, href), label) for href, label in LINKS)
     # Known old navigation lacks only the model; reject other unreviewed changes.
     legacy = expected[:2] + expected[3:]
-    valid = resolved in (expected, legacy, expected[:-1], legacy[:-1])
+    valid = resolved in (absolute(WITH_LINE), expected, legacy, expected[:-1], legacy[:-1])
     if not valid and rel in ("contact/thanks/index.html", "app/index.html"):
         # Older utility pages predate the blog/model/app navigation. Accept only
         # known same-site links and labels, even if a legacy relative URL has
@@ -61,20 +68,22 @@ def nav_of(rel, raw):
 
 def canonical(source):
     _, _, _, links = nav_of("index.html", source)
-    need(links == tuple((urljoin(sync.BASE, href), label) for href, label in LINKS),
-         "Reviewed build lacks common model link")
+    items = WITH_LINE if links == absolute(WITH_LINE) else LINKS
+    need(links == absolute(items), "Unexpected reviewed navigation")
     return '<nav class="trust-links" aria-label="サイト情報">' + "".join(
-        f'<a href="{href}">{label}</a>' for href, label in LINKS) + '</nav>'
+        f'<a href="{href}">{label}</a>' for href, label in items) + '</nav>'
 
 
 def patch(rel, raw, nav):
     need(allowed(rel), "Footer path outside Kanto allowlist")
-    page, start, end, _ = nav_of(rel, raw)
+    page, start, end, previous = nav_of(rel, raw)
+    if previous == absolute(WITH_LINE) and 'href="/line/"' not in nav:
+        return raw
     updated = page[:start] + nav + page[end:]
     result = updated.encode("utf-8")
     check, a, b, links = nav_of(rel, result)
     need(check[:a] == page[:start] and check[b:] == page[end:], "Non-navigation content changed")
-    need(links == tuple((urljoin(sync.BASE, href), label) for href, label in LINKS), "Footer link verification failed")
+    need(check[a:b] == nav and links in (absolute(LINKS), absolute(WITH_LINE)), "Footer link verification failed")
     return result
 
 
@@ -86,6 +95,9 @@ def self_test():
                 ''.join(f'<a href="{href}">{label}</a>' for href,label in links) +
                 '</nav><p>既存の別導線</p></footer>').encode()
     nav = canonical(fixture(LINKS))
+    new_nav = canonical(fixture(WITH_LINE))
+    updated = patch("index.html", fixture(LINKS), new_nav)
+    assert updated == fixture(WITH_LINE) and patch("index.html", updated, nav) == updated
     for rel in PAGES:
         for old_links in (LINKS[:2] + LINKS[3:], LINKS[:-1], LINKS[:2] + LINKS[3:-1]):
             old = fixture(old_links)
@@ -114,6 +126,8 @@ def main():
     with model.source_artifact(run) as archive:
         nav = canonical(model.extract_member(archive, "index.html"))
     need(sync.public_exists("model/") and sync.public_exists("app/"), "Model and app pages must be live before linking")
+    if 'href="/line/"' in nav:
+        need(sync.public_exists("line/"), "LINE page must be live before linking")
     fetch = lambda rel: sync.public(rel, allowed)
     if sys.argv[1:] == ["--plan-public"]:
         before = {rel: fetch(rel) for rel in PAGES}

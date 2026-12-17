@@ -219,12 +219,14 @@ def test_select():
 
 def test_line_release():
     files = source([])
-    files[s.LINE_PAGE] = page(B + "line/", s.LINE_IMAGE + 'href="https://line.me/ti/g2/test"' * 3)
+    files[s.LINE_PAGE] = page(B + "line/", s.LINE_IMAGE + ''.join(
+        f'href="https://line.me/ti/g2/test{i}"' for i in range(4)))
     rejected(s.validate_source, files)
     files[s.LINE_IMAGE] = JPEG * 100
     rejected(s.validate_source, files)
     files[s.SITEMAP] = sitemap(LIVE_BASE + [B + "model/", B + "blog/", B + "line/"])
     posts = s.validate_source(files)
+    rejected(s.validate_source, {**files, s.LINE_PAGE: files[s.LINE_PAGE].replace(b"test3", b"test2")})
     stage = s.plan(files, posts, sitemap(LIVE_BASE))
     order = s.upload_order(stage)
     assert order.index(s.LINE_IMAGE) < order.index(s.LINE_PAGE) < order.index(s.MODEL_PAGE)

@@ -160,7 +160,8 @@ def validate_source(files):
     need(has_line == (LINE_IMAGE in files) == (BASE + "line/" in urls), "Incomplete LINE release")
     if has_line:
         text = html(LINE_PAGE, BASE + "line/")
-        need(text.count('href="https://line.me/ti/g2/') == 3 and LINE_IMAGE in text, "Invalid LINE page")
+        invites = re.findall(r'href="https://line[.]me/ti/g2/([A-Za-z0-9_-]+)(?:[?][^"]*)?"', text)
+        need(len(invites) == len(set(invites)) == 4 and LINE_IMAGE in text, "Invalid LINE page")
         image = files[LINE_IMAGE]
         need(image.startswith(b"\xff\xd8\xff") and 1000 <= len(image) <= 1000000, "Invalid LINE image")
     source_posts = [u for u in urls if u.startswith(BASE + "blog/") and u != BASE + "blog/"]

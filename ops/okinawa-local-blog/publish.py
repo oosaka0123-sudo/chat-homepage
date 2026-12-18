@@ -5,7 +5,7 @@
   python3 -E publish.py publish BUILD_DIR --no-pages   local-blog/ だけ書く（既存ページには触れない）
 
 書くのは次だけ:
-  - local-blog/ 以下（一覧・記事・posts.json・CSS・JS・SVG・WebP）
+  - local-blog/ 以下（一覧・記事・posts.json・sitemap.xml・CSS・JS・SVG・WebP）。ページは検索に出す（index,follow）
   - 既存ページ29枚（ホーム・サイト情報5枚・地点12枚・ガイド12枚）への追記: メニューとフッターの「ブログ」の
     すぐ後ろに「地域ブログ」、地点・ガイドページのフッター手前にカード欄。予報ブログ（/blog/）には触れない。
     追記は目印つきで、外すと元のページと1バイトも違わないことを確かめる。
@@ -48,7 +48,7 @@ MENU_LINK = localblog.MENU_LINK
 LEGAL_LINK = localblog.LEGAL_LINK
 BLOCK_RE = localblog.CARDS_RE
 FOOTERS = ('<footer class="site-footer">', "<footer>")
-NOINDEX = 'content="noindex,nofollow"'
+INDEXED = 'content="index,follow"'
 UA = "OkinawaLocalBlogSync/1.0"
 BUSY_WORKFLOWS = ("okinawa-only-publish.yml", "okinawa-cloud-schedule.yml")
 
@@ -350,11 +350,11 @@ def load_build(build_dir: Path) -> dict[str, bytes]:
             rel = f.relative_to(root).as_posix()
             check(rel.startswith("local-blog/") and allowed_write(rel), "Unexpected build file: " + rel)
             files[rel] = f.read_bytes()
-    for need in ("local-blog/index.html", "local-blog/posts.json", "local-blog/local-blog.css", "local-blog/local-blog.js"):
+    for need in ("local-blog/index.html", "local-blog/posts.json", "local-blog/sitemap.xml", "local-blog/local-blog.css", "local-blog/local-blog.js"):
         check(need in files, "Build output is missing " + need)
     for rel, raw in files.items():
         if rel.endswith(".html"):
-            check(raw.count(NOINDEX.encode()) == 1, "Generated page must stay noindex: " + rel)
+            check(raw.count(INDEXED.encode()) == 1, "Generated page must be search-visible once: " + rel)
     return files
 
 

@@ -53,7 +53,7 @@ https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの�
 - ページが読むサイト内のファイル（CSS・JS・画像・リンク先）が本番にも今回の書き込みにも無ければ、何も書かずに止まる。
 - 書く前に置き換えるファイルをバックアップ（Actions のアーティファクト、30日）。
 - FTPS の中身と https://tohoku.rss7.net/ の中身が一致することを確かめてから書く。
-- 地域ブログのページは `noindex,nofollow`。robots.txt とサイトマップは変えない。
+- 地域ブログのページは検索に出す（`index,follow`、まこの決定 2026-12-13「検索に出す」に合わせた）。一覧と記事のURLは地域ブログ専用の `local-blog/sitemap.xml` に書く。サイト全体の robots.txt と sitemap.xml は毎日の記事配信（tohoku-cms-daily）が作るので、ここでは変えない。
 - 一覧は開くたびに `posts.json` を取り直し、新しい記事があれば並べ直す（スマホで古い一覧が残らない）。
 
 ## 画像（有料）

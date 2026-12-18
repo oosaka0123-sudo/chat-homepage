@@ -3,7 +3,7 @@
   python3 -E publish.py plan BUILD_DIR      読むだけ（HTTPSのみ、秘密情報なし）。PRの検査で使う
   python3 -E publish.py publish BUILD_DIR   本番へ書く（FTPS、CONFIRM_TOHOKU=tohoku.rss7.net が必要）
 
-書くのは local-blog/ 以下だけ（一覧・記事・posts.json・CSS・JS・SVG・WebP）。東北サイトの既存ページ
+書くのは local-blog/ 以下だけ（一覧・記事・posts.json・sitemap.xml・CSS・JS・SVG・WebP。ページは検索に出す index,follow）。東北サイトの既存ページ
 （トップ・地点・ガイド・記事一覧など）には触れない。メニュー・フッターの「地域ブログ」と、地点・ガイドページの
 フッター手前の「関連記事」欄は、東北のリポジトリ（tohoku-surfer-ks）のページ側にあり、cards.js が posts.json を読んで埋める。
 削除はしない。書く前に元のファイルをバックアップし、書いたあとは HTTPS で同じ中身か確かめる。
@@ -32,7 +32,7 @@ import localblog  # noqa: E402
 HOME = "https://tohoku.rss7.net/"
 HOST = "ftp.lolipop.jp"
 ROOT = "/tohoku"
-NOINDEX = 'content="noindex,nofollow"'
+INDEXED = 'content="index,follow"'
 UA = "TohokuLocalBlogSync/1.0"
 
 
@@ -241,12 +241,12 @@ def load_build(build_dir: Path) -> dict[str, bytes]:
             rel = f.relative_to(root).as_posix()
             check(rel.startswith("local-blog/") and allowed_write(rel), "Unexpected build file: " + rel)
             files[rel] = f.read_bytes()
-    for need in ("local-blog/index.html", "local-blog/posts.json", "local-blog/local-blog.css", "local-blog/local-blog.js",
+    for need in ("local-blog/index.html", "local-blog/posts.json", "local-blog/sitemap.xml", "local-blog/local-blog.css", "local-blog/local-blog.js",
                  "local-blog/cards.js"):
         check(need in files, "Build output is missing " + need)
     for rel, raw in files.items():
         if rel.endswith(".html"):
-            check(raw.count(NOINDEX.encode()) == 1, "Generated page must stay noindex: " + rel)
+            check(raw.count(INDEXED.encode()) == 1, "Generated page must be search-visible once: " + rel)
     return files
 
 

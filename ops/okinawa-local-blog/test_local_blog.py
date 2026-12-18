@@ -159,7 +159,7 @@ def test_build_gate_and_output():
     ok(after == build([p], "2026-12-14T05:00:00+09:00"), "build must be deterministic")
     for path, raw in after.items():
         if path.endswith(".html"):
-            ok(raw.count(b'content="noindex,nofollow"') == 1, "generated pages stay noindex: " + path)
+            ok(raw.count(b'content="index,follow"') == 1 and b"noindex" not in raw, "generated pages are search-visible: " + path)
             ok(b"data-os-local-blog-link" in raw and b"data-os-local-blog-legal" in raw, "menu and footer link: " + path)
             ok(b"<script>" not in raw, "no inline script: " + path)
             ok(f'/styles.css?v={SHELL["css"]}'.encode() in raw and f'/app.js?v={SHELL["js"]}'.encode() in raw, "site CSS and JS: " + path)
@@ -357,6 +357,35 @@ def test_image_rules():
             return 200, answer(fake_png(800, 800))
         res = image.generate(posts, p["_id"], images, bad, lambda s: None)
         ok(res.startswith("failed") and len(n) == 1 and not (images / f'{p["_id"]}.webp').exists(), "an unusable 200 answer is never retried")
+
+
+def test_search_sitemap():
+    import xml.etree.ElementTree as ET
+    a = sample()
+    b = sample(date="2026-12-15", slug="yomitan-lantern-night")
+    out = build([a, b], "2026-12-15T05:00:00+09:00")
+    raw = out["local-blog/sitemap.xml"]
+    root = ET.fromstring(raw)
+    locs = [e.text for e in root.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
+    site = CFG["site"]
+    ok(locs == [site + "/local-blog/", f'{site}/local-blog/{b["_id"]}/', f'{site}/local-blog/{a["_id"]}/'],
+       "sitemap lists the list page and each shown post, newest first: " + repr(locs))
+    early = build([a, b], "2026-12-15T04:59:00+09:00")
+    ok(f'{b["_id"]}/'.encode() not in early["local-blog/sitemap.xml"], "a post before 05:00 JST is not in the sitemap yet")
+    ok(publish.allowed_write("local-blog/sitemap.xml") and not publish.allowed_write("sitemap.xml"),
+       "only the local blog's own sitemap is written, never the site sitemap")
+    with tempfile.TemporaryDirectory() as tmp:
+        for rel, data in out.items():
+            f = Path(tmp) / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(data)
+        ok(set(publish.load_build(Path(tmp))) == set(out), "the publisher accepts the build with the sitemap")
+        (Path(tmp) / "local-blog/index.html").write_bytes(out["local-blog/index.html"].replace(b'content="index,follow"', b'content="noindex,nofollow"'))
+        try:
+            publish.load_build(Path(tmp))
+            ok(False, "a page that is not search-visible must be refused")
+        except publish.Stop:
+            pass
 
 
 def main():

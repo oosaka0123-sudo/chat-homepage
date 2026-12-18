@@ -555,7 +555,7 @@ def _page(cfg: dict, shell: dict, title: str, description: str, canonical: str, 
            if og_image else '<meta name="twitter:card" content="summary">')
     return ("<!doctype html>\n"
             '<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-            '<meta name="theme-color" content="#061220"><meta name="robots" content="noindex,nofollow">'
+            '<meta name="theme-color" content="#061220"><meta name="robots" content="index,follow">'
             f'<meta name="description" content="{E(description)}"><link rel="canonical" href="{E(canonical)}">' + og +
             f"<title>{E(title)}</title>"
             f'<link rel="stylesheet" href="/styles.css?v={shell["css"]}">'
@@ -658,6 +658,14 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
                  f'{cfg["site"]}/local-blog/{post["_id"]}/', body, version, og_image, "article")
 
 
+def sitemap_xml(ordered: list[dict], cfg: dict) -> bytes:
+    """The local blog's own sitemap: the list page and every post that is shown (newest first)."""
+    urls = [cfg["site"] + "/local-blog/"] + [f'{cfg["site"]}/local-blog/{p["_id"]}/' for p in ordered]
+    body = "".join(f"  <url><loc>{E(u)}</loc></url>\n" for u in urls)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + body + "</urlset>\n").encode("utf-8")
+
+
 def build(posts: dict[str, dict], cfg: dict, images: dict[str, bytes], now: dt.datetime | None = None, log=print,
           shell: dict | None = None) -> dict[str, bytes]:
     """All files under local-blog/ (paths relative to the site root)."""
@@ -684,6 +692,7 @@ def build(posts: dict[str, dict], cfg: dict, images: dict[str, bytes], now: dt.d
         "local-blog/posts.json": index_json(ordered, cfg, img, version),
         "local-blog/cards.js": (HERE / "cards.js").read_bytes(),
         "local-blog/index.html": render_index(ordered, cfg, img, version, shell).encode("utf-8"),
+        "local-blog/sitemap.xml": sitemap_xml(ordered, cfg),
     }
     for p in ordered:
         files[f'local-blog/{p["_id"]}/index.html'] = render_post(p, ordered, cfg, img, version, shell).encode("utf-8")

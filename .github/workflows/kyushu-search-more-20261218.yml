@@ -1,0 +1,64 @@
+name: Kyushu four more pages in search
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/kyushu-search-more-20261218/**'
+      - 'ops/kyushu-local-blog/publish.py'
+      - '.github/workflows/kyushu-search-more-20261218.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-search-more-pr-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event_name == 'pull_request' || (github.actor == 'oosaka0123-sudo' && github.repository == 'oosaka0123-sudo/chat-homepage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests without credentials
+        run: |
+          python3 -m py_compile ops/kyushu-search-more-20261218/patch.py ops/kyushu-search-more-20261218/release.py
+          python3 -E ops/kyushu-search-more-20261218/test_patch.py
+      - name: Read-only check of the live pages (no credentials)
+        if: github.event_name == 'pull_request'
+        env:
+          RELEASE_MODE: check
+        run: python3 -E ops/kyushu-search-more-20261218/release.py
+      - name: Verify the exact approved main commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Four pages, sitemap.xml and robots.txt only
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_MODE: ${{ inputs.mode }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASS: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: python3 -E ops/kyushu-search-more-20261218/release.py
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: kyushu-search-more-originals
+          path: kyushu-search-more-report/before/
+          if-no-files-found: ignore
+          retention-days: 7

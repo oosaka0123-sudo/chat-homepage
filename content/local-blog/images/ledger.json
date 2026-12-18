@@ -34,5 +34,12 @@
     "tier": "flex",
     "note": "ok",
     "input": "svg"
+  },
+  "2026-12-18": {
+    "post": "2026-12-18-miyazaki-market-kankanichi-december",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex"
   }
 }

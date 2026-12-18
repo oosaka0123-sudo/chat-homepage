@@ -121,7 +121,7 @@ def test_build_gate_and_output():
     ok(after == build([p], "2026-12-12T12:00:00+09:00"), "build must be deterministic")
     for path, raw in after.items():
         if path.endswith(".html"):
-            ok(raw.count(b'content="noindex,nofollow"') == 1, "generated pages stay noindex: " + path)
+            ok(raw.count(b'content="index,follow"') == 1 and b"noindex" not in raw, "generated pages are search-visible: " + path)
             ok(b'data-ks-local-blog-link' in raw and b'data-ks-local-blog-legal' in raw, "menu and footer link: " + path)
             ok(b"<script>" not in raw, "no inline script: " + path)
     idx = json.loads(after["local-blog/posts.json"])
@@ -188,6 +188,48 @@ def test_patch_pages():
         ok(False, "a page with odd markup must not be patched")
     except publish.Stop:
         pass
+
+
+LIVE_ROBOTS = ("User-agent: *\nDisallow: /\nAllow: /$\nAllow: /spots/keya/$\nAllow: /sitemap.xml$\n"
+               "Sitemap: https://kyushu.rss7.net/sitemap.xml\n")
+LIVE_SITEMAP = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                '<url><loc>https://kyushu.rss7.net/</loc></url>\n<url><loc>https://kyushu.rss7.net/spots/keya/</loc></url>\n</urlset>\n')
+
+
+def test_search_files():
+    out = publish.patch_robots(LIVE_ROBOTS.encode()).decode()
+    ok("Allow: /local-blog/\nSitemap:" in out, "the local blog Allow line sits just before the Sitemap line")
+    ok(publish.strip_robots(out) == LIVE_ROBOTS, "removing our line gives robots.txt back byte for byte")
+    ok(publish.patch_robots(out.encode()).decode() == out, "patching robots.txt twice changes nothing")
+    ok(out.count("Disallow: /\n") == 1 and out.count("Allow: /spots/keya/$") == 1, "other robots lines stay as they are")
+    crlf = LIVE_ROBOTS.replace("\n", "\r\n")
+    ok(publish.strip_robots(publish.patch_robots(crlf.encode()).decode()) == crlf, "CRLF robots.txt is kept as it is")
+    for bad in ("User-agent: *\nAllow: /\n", "User-agent: *\nDisallow: /\nUser-agent: Googlebot\nDisallow: /x\n"):
+        try:
+            publish.patch_robots(bad.encode())
+            ok(False, "an unexpected robots.txt must be left alone: " + bad)
+        except publish.Stop:
+            pass
+    files = build([sample(), sample(date="2026-12-11", slug="older")], "2026-12-12T12:00:00+09:00")
+    urls = publish.blog_urls(files)
+    ok(urls[0] == "https://kyushu.rss7.net/local-blog/" and len(urls) == 3, "sitemap lists the blog index and every post")
+    sm = publish.patch_sitemap(LIVE_SITEMAP.encode(), urls).decode()
+    ok(publish.strip_sitemap(sm) == LIVE_SITEMAP, "removing our block gives sitemap.xml back byte for byte")
+    ok(sm.index("<!--ks-local-blog-sitemap-->") < sm.index("</urlset>") and all(f"<loc>{u}</loc>" in sm for u in urls), "blog URLs sit inside the urlset")
+    fewer = publish.patch_sitemap(sm.encode(), urls[:2]).decode()
+    ok(urls[2] not in fewer and publish.strip_sitemap(fewer) == LIVE_SITEMAP, "a new build replaces the old block")
+    try:
+        publish.patch_sitemap(LIVE_SITEMAP.replace("</urlset>", "<url><loc>https://kyushu.rss7.net/local-blog/x/</loc></url></urlset>").encode(), urls)
+        ok(False, "a sitemap that already lists blog pages outside our block must be left alone")
+    except publish.Stop:
+        pass
+    before = {p: None for p in publish.TARGETS} | {"robots.txt": LIVE_ROBOTS.encode(), "sitemap.xml": LIVE_SITEMAP.encode()}
+    patched, notes = publish.plan_changes(files, before, CFG)
+    ok(set(patched) == {"robots.txt", "sitemap.xml"}, "plan changes the two search files when they are live")
+    odd = dict(before, **{"robots.txt": b"User-agent: *\nAllow: /\n"})
+    patched, notes = publish.plan_changes(files, odd, CFG)
+    ok("robots.txt" not in patched and any(n.startswith("robots.txt: left alone") for n in notes), "an odd robots.txt is left alone with a note, the rest still publishes")
+    ok(publish.allowed_write("robots.txt") and publish.allowed_write("sitemap.xml") and not publish.allowed_write("about.txt"), "only the two search files are added to the writable list")
 
 
 def test_asset_check():
@@ -299,7 +341,7 @@ def main():
         print("FAIL")
         print("\n".join(FAILS))
         return 1
-    print("PASS: config, checks, noon gate, build, page additions, asset check and image rules")
+    print("PASS: config, checks, noon gate, build, page additions, search files, asset check and image rules")
     return 0
 
 

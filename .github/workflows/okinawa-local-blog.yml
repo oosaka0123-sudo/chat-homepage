@@ -81,7 +81,9 @@ jobs:
           posts="$RUNNER_TEMP/content/content/local-blog/posts"
           python3 -E ops/okinawa-local-blog/localblog.py validate --dir="$posts"
           new=()
-          for i in 0 1 2 3 4 5 6 7 8; do
+          # From tomorrow on: today's post is already checked above, and on a Saturday the approved
+          # next week (7 posts) plus today's post would be 8, which the batch check refuses.
+          for i in 1 2 3 4 5 6 7; do
             day=$(TZ=Asia/Tokyo date -d "+$i day" +%F)
             for f in "$posts"/"$day"-*.json; do
               [ -e "$f" ] && new+=("--new=$f")

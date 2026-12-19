@@ -34,5 +34,61 @@
     "tier": "flex",
     "reserved": "2026-12-16",
     "note": "ok"
+  },
+  "post:2026-12-20-odaka-akari-illumination": {
+    "post": "2026-12-20-odaka-akari-illumination",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
+  },
+  "post:2026-12-21-kesennuma-illumination-christmas": {
+    "post": "2026-12-21-kesennuma-illumination-christmas",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
+  },
+  "post:2026-12-22-sanriku-kotatsu-train": {
+    "post": "2026-12-22-sanriku-kotatsu-train",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
+  },
+  "post:2026-12-23-tsuruoka-daihokan-lightup": {
+    "post": "2026-12-23-tsuruoka-daihokan-lightup",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
+  },
+  "post:2026-12-24-shichigahama-christmas-supermoon": {
+    "post": "2026-12-24-shichigahama-christmas-supermoon",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
+  },
+  "post:2026-12-25-tsugaru-stove-train": {
+    "post": "2026-12-25-tsugaru-stove-train",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
+  },
+  "post:2026-12-26-iwaki-winter-museums": {
+    "post": "2026-12-26-iwaki-winter-museums",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-19"
   }
 }

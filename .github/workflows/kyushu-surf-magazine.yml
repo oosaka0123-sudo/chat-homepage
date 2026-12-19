@@ -1,0 +1,88 @@
+name: Kyushu Surf Magazine publication
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/kyushu-surf-magazine/**'
+      - '.github/workflows/kyushu-surf-magazine.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/kyushu-surf-magazine/**'
+      - '.github/workflows/kyushu-surf-magazine.yml'
+  schedule:
+    # 22:20 UTC = 07:20 JST (buffer so scheduled publication completes by 07:30 JST)
+    - cron: '20 22 * * *'
+  workflow_dispatch:
+    inputs:
+      as_of_date:
+        description: 'Optional JST cutoff date YYYY-MM-DD (defaults to today JST)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-surf-magazine-pr-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Offline unit and isolation checks
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ops/kyushu-surf-magazine/publish.py ops/kyushu-surf-magazine/test_publish.py
+          python3 -E ops/kyushu-surf-magazine/test_publish.py
+      - name: Read-only live preflight plan (no credentials, no writes)
+        run: python3 -E ops/kyushu-surf-magazine/publish.py plan ops/kyushu-surf-magazine/public
+
+  publish:
+    needs: [verify]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Publish Kyushu Surf Magazine to Lolipop with backup, checks, and HTTPS verification
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+          KSM_BACKUP_DIR: ${{ runner.temp }}/ksm-backup
+          AS_OF_DATE: ${{ inputs.as_of_date }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KYUSHU_FTP_USER" ] || [ -z "$KYUSHU_FTP_PASSWORD" ]; then
+            echo "::error::Kyushu FTPS credentials are missing; publication failed."
+            exit 1
+          fi
+          if [ -n "${AS_OF_DATE:-}" ]; then
+            python3 -E ops/kyushu-surf-magazine/publish.py publish ops/kyushu-surf-magazine/public --as-of "$AS_OF_DATE"
+          else
+            python3 -E ops/kyushu-surf-magazine/publish.py publish ops/kyushu-surf-magazine/public
+          fi
+      - name: Keep backup of replaced files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyushu-surf-magazine-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/ksm-backup
+          if-no-files-found: ignore
+          retention-days: 30

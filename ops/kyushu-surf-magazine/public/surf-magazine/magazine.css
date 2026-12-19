@@ -1,0 +1,94 @@
+/* 九州サーフィンマガジン専用スタイル。クラスは ksm- で統一し、既存サイトおよび既存地域ブログと完全分離。 */
+.ksm-main{max-width:68rem;margin:0 auto;padding:1rem 1rem 2.25rem;box-sizing:border-box;color:var(--text,#f4efe6)}
+.ksm-main *,.ksm-block *{box-sizing:border-box}
+.ksm-main a,.ksm-block a{color:#b5e7ff}
+.ksm-crumbs{font-size:.8125rem;color:var(--muted,#8fb5c4);margin:.25rem 0 1rem}
+.ksm-crumbs a{color:var(--muted,#8fb5c4);text-decoration:none}
+.ksm-crumbs a:hover{text-decoration:underline}
+.ksm-hero{margin:0 0 1.25rem}
+.ksm-kicker{margin:0 0 .25rem;color:var(--wave,#f45d43);font-size:.75rem;letter-spacing:.14em;font-weight:700}
+.ksm-hero h1,.ksm-article h1{font-size:clamp(1.4rem,4.8vw,2.05rem);line-height:1.38;margin:.25rem 0 .7rem;color:var(--text,#f4efe6)}
+.ksm-hero p{line-height:1.8;margin:0;color:var(--muted,#8fb5c4)}
+.ksm-filters{display:flex;gap:.45rem;overflow-x:auto;padding:.25rem 0 .6rem;margin:0 -1rem;padding-left:1rem;padding-right:1rem;scrollbar-width:none}
+.ksm-filters::-webkit-scrollbar{display:none}
+.ksm-filter{flex:0 0 auto;display:inline-flex;align-items:center;min-height:38px;padding:0 .85rem;border:1px solid var(--line,rgba(172,207,222,.24));border-radius:999px;color:var(--text,#f4efe6)!important;text-decoration:none;font-size:.84rem;background:var(--panel,#0a2937);cursor:pointer}
+.ksm-filter[aria-pressed="true"]{background:var(--wave,#f45d43);border-color:var(--wave,#f45d43);color:#fff!important;font-weight:700}
+.ksm-tag-filters{display:flex;flex-wrap:wrap;gap:.35rem;margin:.2rem 0 .85rem}
+.ksm-tag-filter{display:inline-flex;align-items:center;min-height:30px;padding:0 .65rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:999px;color:var(--muted,#8fb5c4)!important;text-decoration:none;font-size:.76rem;background:rgba(10,41,55,.72);cursor:pointer}
+.ksm-tag-filter[aria-pressed="true"]{background:rgba(244,93,67,.22);border-color:var(--wave,#f45d43);color:#ffd0c6!important;font-weight:700}
+.ksm-status{min-height:1.2em;margin:0 0 .6rem;font-size:.8125rem;color:var(--muted,#8fb5c4)}
+
+/* 一覧＆フッター手前ブロック共通グリッド：PC 4列 / タブレット 2列 / スマホ 2列 */
+.ksm-list{list-style:none;margin:0;padding:0;display:grid;gap:1rem;grid-template-columns:repeat(3,minmax(0,1fr))}
+.ksm-block-list{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ksm-block-list:empty{display:none}
+.ksm-item[hidden]{display:none}
+.ksm-card{display:flex;flex-direction:column;height:100%;background:var(--panel,#0a2937);border:1px solid var(--line,rgba(172,207,222,.24));border-radius:.85rem;overflow:hidden;text-decoration:none;color:var(--text,#f4efe6)!important;transition:border-color .15s ease,transform .15s ease}
+.ksm-card:hover{border-color:rgba(181,231,255,.6);transform:translateY(-2px)}
+.ksm-card-media{display:block;position:relative;aspect-ratio:16/9;overflow:hidden;background:#0d3142}
+.ksm-card-media img{display:block;width:100%;height:100%;object-fit:cover}
+.ksm-card-body{display:flex;flex-direction:column;gap:.4rem;padding:.75rem .8rem .85rem;flex:1}
+.ksm-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.28rem .45rem;font-size:.72rem;color:var(--muted,#8fb5c4);margin:0}
+.ksm-cat{display:inline-flex;align-items:center;padding:.08rem .48rem;border-radius:999px;background:rgba(244,93,67,.2);border:1px solid rgba(244,93,67,.45);color:#ffd8cf;font-weight:700;font-size:.69rem}
+.ksm-date{color:var(--muted,#8fb5c4);font-size:.71rem}
+.ksm-card-title{margin:0;font-size:.92rem;line-height:1.45;font-weight:700;color:var(--text,#f4efe6);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ksm-desc{font-size:.8rem;line-height:1.6;color:var(--muted,#8fb5c4);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ksm-tags{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:auto;padding-top:.2rem}
+.ksm-tag-pill{display:inline-flex;align-items:center;padding:.06rem .42rem;border-radius:999px;font-size:.67rem;line-height:1.45;color:#cbe9f6;background:rgba(181,231,255,.12);border:1px solid rgba(181,231,255,.24)}
+
+/* 各ページ埋め込みセクション（既存地域ブログの上・メインの下） */
+.ksm-block{max-width:72rem;margin:1.75rem auto 1.25rem;padding:1.1rem 1rem;color:var(--text,#f4efe6);border-top:1px solid var(--line,rgba(172,207,222,.18))}
+.ksm-block-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.4rem 1rem;margin:0 0 .85rem}
+.ksm-block h2{margin:0;font-size:1.2rem;line-height:1.35;letter-spacing:.02em}
+.ksm-block-lead{margin:.2rem 0 0;font-size:.84rem;color:var(--muted,#8fb5c4);line-height:1.65;width:100%}
+.ksm-more{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 1.05rem;margin-top:1rem;border:1px solid rgba(181,231,255,.35);border-radius:.625rem;text-decoration:none;background:var(--panel,#0a2937);color:#dff4ff!important;font-size:.875rem;font-weight:700}
+.ksm-more:hover{border-color:var(--wave,#f45d43);background:rgba(244,93,67,.16)}
+
+/* 記事詳細 */
+.ksm-article{max-width:52rem;margin:0 auto}
+.ksm-hero-figure{margin:0 0 1.1rem}
+.ksm-hero-figure img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:.875rem;background:#0d3142}
+.ksm-article-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .65rem;font-size:.8rem;color:var(--muted,#8fb5c4);margin:0 0 .5rem}
+.ksm-article-tags{display:flex;flex-wrap:wrap;gap:.4rem;margin:.55rem 0 1.1rem}
+.ksm-article-tags a{display:inline-flex;align-items:center;padding:.18rem .65rem;border-radius:999px;font-size:.78rem;text-decoration:none;color:#dff3f8!important;background:rgba(45,114,129,.45);border:1px solid rgba(181,231,255,.26)}
+.ksm-lead{font-size:1rem;line-height:1.85;margin:0 0 1rem;color:var(--text,#f4efe6)}
+.ksm-facts{display:grid;gap:0;margin:1rem 0 1.35rem;border:1px solid var(--line,rgba(172,207,222,.22));border-radius:.625rem;overflow:hidden;background:rgba(10,41,55,.55)}
+.ksm-facts div{display:grid;grid-template-columns:8rem 1fr;gap:.75rem;padding:.6rem .85rem;border-top:1px solid var(--line,rgba(172,207,222,.22))}
+.ksm-facts div:first-child{border-top:0}
+.ksm-facts dt{color:var(--muted,#8fb5c4);font-size:.8rem}
+.ksm-facts dd{margin:0;line-height:1.6;font-size:.9rem}
+.ksm-prose p{line-height:1.9;margin:0 0 1.05rem;font-size:.98rem}
+.ksm-prose h2{font-size:1.18rem;line-height:1.45;margin:1.85rem 0 .65rem;padding-left:.65rem;border-left:4px solid var(--wave,#f45d43)}
+.ksm-prose h3{font-size:1.02rem;line-height:1.45;margin:1.25rem 0 .45rem;color:#dff3f8}
+.ksm-prose ul{padding-left:1.3rem;margin:.45rem 0 1.05rem;line-height:1.85}
+.ksm-prose li{margin:.3rem 0}
+.ksm-note{margin:1.4rem 0;padding:.8rem .95rem;border:1px solid var(--line,rgba(172,207,222,.24));border-radius:.625rem;font-size:.82rem;line-height:1.75;color:var(--muted,#8fb5c4);background:rgba(10,41,55,.5)}
+.ksm-sources{margin:1.5rem 0}
+.ksm-sources h2{font-size:1.05rem;margin:0 0 .5rem}
+.ksm-sources ol{padding-left:1.25rem;line-height:1.7;font-size:.85rem}
+.ksm-sources li{margin:.35rem 0;overflow-wrap:anywhere}
+.ksm-sources span{color:var(--muted,#8fb5c4)}
+.ksm-spot-links{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.35rem 0}
+.ksm-spot-links a{display:inline-flex;align-items:center;min-height:42px;padding:0 .95rem;border:1px solid var(--line,rgba(172,207,222,.26));border-radius:.625rem;text-decoration:none;background:var(--panel,#0a2937);font-size:.86rem}
+.ksm-related{max-width:68rem;margin:2.25rem auto 0;padding-top:1.25rem;border-top:1px solid var(--line,rgba(172,207,222,.18))}
+.ksm-related h2{font-size:1.12rem;margin:0 0 .85rem}
+.ksm-empty{font-size:.88rem;color:var(--muted,#8fb5c4)}
+
+/* タブレット（2列） */
+@media (max-width:60rem){
+  .ksm-list,.ksm-block-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+}
+/* スマートフォン（2列固定・コンパクト調整） */
+@media (max-width:40rem){
+  .ksm-block{padding:.9rem .7rem;margin:1.35rem auto 1rem}
+  .ksm-list,.ksm-block-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
+  .ksm-card{border-radius:.65rem}
+  .ksm-card-body{padding:.55rem .55rem .65rem;gap:.3rem}
+  .ksm-meta{font-size:.64rem;gap:.2rem .3rem}
+  .ksm-cat{font-size:.61rem;padding:.05rem .36rem}
+  .ksm-date{font-size:.63rem}
+  .ksm-card-title{font-size:.78rem;line-height:1.38;-webkit-line-clamp:3}
+  .ksm-desc{display:none}
+  .ksm-tag-pill{font-size:.6rem;padding:.04rem .32rem}
+  .ksm-facts div{grid-template-columns:5.6rem 1fr;gap:.5rem;padding:.55rem .65rem}
+}

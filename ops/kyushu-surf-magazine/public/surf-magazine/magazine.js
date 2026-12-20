@@ -287,10 +287,84 @@
     }).catch(function () {});
   }
 
+  function cleanShareUrl(raw) {
+    try {
+      var u = new URL(raw);
+      u.search = "";
+      u.hash = "";
+      return u.href;
+    } catch (_) {
+      return String(raw || "").split("#")[0].split("?")[0];
+    }
+  }
+
+  function initHeaderShare(root) {
+    var button = root && root.querySelector("[data-share-button]");
+    var status = root && root.querySelector("[data-share-status]");
+    if (!button || button.getAttribute("data-share-bound")) return;
+    button.setAttribute("data-share-bound", "1");
+    var timer = null;
+
+    function showStatus(text) {
+      if (!status) return;
+      status.textContent = text;
+      if ("hidden" in status) status.hidden = !text;
+      if (timer) clearTimeout(timer);
+      if (text) {
+        timer = setTimeout(function () {
+          status.textContent = "";
+          if ("hidden" in status) status.hidden = true;
+        }, 2200);
+      }
+    }
+
+    button.addEventListener("click", function () {
+      if (button.disabled) return;
+      button.disabled = true;
+      showStatus("");
+      var canonicalEl = document.querySelector('link[rel="canonical"]');
+      var canonical = canonicalEl && canonicalEl.getAttribute("href");
+      var url = cleanShareUrl(canonical || window.location.href);
+      var title = document.title || "九州サーフィンマガジン";
+      var copied = false;
+
+      function done() {
+        button.disabled = false;
+        if (!copied && status && status.textContent !== "") showStatus("");
+      }
+
+      function fallbackCopy() {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          return navigator.clipboard.writeText(url).then(function () {
+            copied = true;
+            showStatus("リンクをコピーしました");
+          }).catch(function () {
+            window.prompt("このページのURLをコピーしてください", url);
+          }).then(done, done);
+        }
+        window.prompt("このページのURLをコピーしてください", url);
+        done();
+      }
+
+      if (typeof navigator.share === "function" && (typeof navigator.canShare !== "function" || navigator.canShare({ title: title, url: url }))) {
+        navigator.share({ title: title, url: url }).then(done, function (err) {
+          if (err && err.name === "AbortError") {
+            done();
+            return;
+          }
+          fallbackCopy();
+        });
+        return;
+      }
+      fallbackCopy();
+    });
+  }
+
   function start() {
     var idx = document.querySelector("[data-ksm-list]");
     if (idx) setupIndex(idx);
     Array.prototype.forEach.call(document.querySelectorAll("[data-ksm-cards]"), setupBlock);
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ksm-share-root]"), initHeaderShare);
   }
 
   if (typeof window !== "undefined") {

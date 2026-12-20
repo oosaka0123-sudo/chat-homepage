@@ -468,7 +468,17 @@ def _menu(cfg: dict, current: str = "") -> str:
     links += [f'<a href="/spots/{s}/">{n}</a>' for s, n in SPOTS]
     return ('<header class="site-header"><a class="brand" href="/"><img class="brand-mark" src="/assets/ks-logo-20261202.png" alt="KS" '
             'width="54" height="36" style="display:block;object-fit:contain;align-self:center"><span class="brand-copy">KYUSHU SURFER</span></a>'
-            '<details class="menu"><summary>☰ メニュー</summary><nav aria-label="サイトメニュー">' + "".join(links) + "</nav></details></header>")
+            '<div class="klb-header-actions" data-klb-header-share>'
+            '<button class="klb-share-icon-btn" type="button" data-klb-header-share-button aria-label="このページを共有" title="共有">'
+            '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+            '<circle cx="18" cy="5.5" r="2.2"/><circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="18.5" r="2.2"/>'
+            '<line x1="7.9" y1="10.9" x2="16.1" y2="6.6"/><line x1="7.9" y1="13.1" x2="16.1" y2="17.4"/>'
+            '</svg></button>'
+            '<span class="klb-share-toast" data-klb-header-share-status role="status" aria-live="polite" hidden></span>'
+            '<details class="menu"><summary aria-label="メニューを開く" title="メニュー">'
+            '<span class="klb-ham" aria-hidden="true"><span></span><span></span><span></span></span></summary>'
+            '<nav aria-label="サイトメニュー">' + "".join(links) + "</nav></details></div></header>")
 
 
 def _footer() -> str:

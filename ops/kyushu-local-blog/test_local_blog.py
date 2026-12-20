@@ -150,8 +150,51 @@ def test_header_share():
             ok("☰ メニュー" not in page, "old text menu label removed: " + path)
     css = after["local-blog/local-blog.css"].decode()
     ok("list-style:none" in css and "::-webkit-details-marker{display:none}" in css, "disclosure triangle suppressed in CSS")
+    ok("min-width:44px;min-height:44px" in css, "tap targets are at least 44x44px in CSS")
+    ok("width:32px;height:32px" not in css and "width:36px;height:34px" not in css, "mobile media query does not shrink tap targets below 44px")
     js = after["local-blog/local-blog.js"].decode()
     ok("リンクをコピーしました" in js and "AbortError" in js and "clipboard" in js and "prompt" in js, "share JS handles share, abort, clipboard toast, and prompt fallback")
+
+
+def test_nav_footer_and_ogp():
+    import re
+    p = sample()
+    webp = b"RIFF" + b"\x00" * 4 + b"WEBP" + b"\x00" * 1024
+    after = build([p], "2026-12-12T12:00:00+09:00", images={p["_id"]: webp})
+    expected_header = (
+        ["/guide/", "/surf-magazine/", "/local-blog/"]
+        + [f"/spots/{s}/" for s, _ in lb.SPOTS]
+    )
+    expected_guide_grid = [f"/guide/{s}/" for s, _ in lb.SPOTS]
+    expected_legal = [
+        "/guide/", "/surf-magazine/", "/local-blog/",
+        "/about/", "/privacy/", "/contact/", "/app/",
+    ]
+    for path, raw in after.items():
+        if not path.endswith(".html"):
+            continue
+        page = raw.decode()
+        m_nav = re.search(r'<nav aria-label="サイトメニュー">(.*?)</nav>', page)
+        ok(m_nav is not None, "header site menu present: " + path)
+        if m_nav:
+            hrefs = re.findall(r'href="([^"]+)"', m_nav.group(1))
+            ok(len(hrefs) == 16 and hrefs == expected_header, f"16 unified header links in {path}: {hrefs}")
+        m_guide = re.search(r'<nav class="footer-spot-grid" aria-label="各ポイントのサーフガイド">(.*?)</nav>', page)
+        ok(m_guide is not None, "footer guide 13-spot grid present: " + path)
+        if m_guide:
+            hrefs = re.findall(r'href="([^"]+)"', m_guide.group(1))
+            ok(len(hrefs) == 13 and hrefs == expected_guide_grid, f"13 footer guide links in {path}: {hrefs}")
+        m_legal = re.search(r'<nav class="legal">(.*?)</nav>', page)
+        ok(m_legal is not None, "footer legal nav present: " + path)
+        if m_legal:
+            hrefs = re.findall(r'href="([^"]+)"', m_legal.group(1))
+            ok(len(hrefs) == 7 and hrefs == expected_legal, f"7 root-relative legal links in {path}: {hrefs}")
+    idx_html = after["local-blog/index.html"].decode()
+    ok(f'property="og:image" content="{CFG["site"]}/local-blog/{p["_id"]}/hero.webp"' in idx_html, "index page og:image uses latest article webp")
+    ok('<meta name="twitter:card" content="summary_large_image">' in idx_html, "index page has twitter:card summary_large_image")
+    svg_only = build([p], "2026-12-12T12:00:00+09:00")["local-blog/index.html"].decode()
+    ok(f'property="og:image" content="{CFG["site"]}/local-blog/{p["_id"]}/art.svg"' in svg_only, "index page og:image falls back to latest article art.svg")
+    ok('<meta name="twitter:card" content="summary_large_image">' in svg_only, "index page fallback still has twitter:card")
 
 
 def test_escaping():
@@ -252,7 +295,7 @@ def test_asset_check():
     files = build([sample()], "2026-12-12T12:00:00+09:00")
     live = {"assets/base.css", "assets/kyushu.css", "assets/ks-favicon-20261202.svg", "kyushu-app-manifest.json",
             "assets/ks-app-180.png", "assets/ks-share-v1.css", "assets/ks-share-v1.js", "assets/ks-logo-20261202.png",
-            "index.html", "guide/index.html", "about/index.html", "privacy/index.html", "contact/index.html", "app/index.html"}
+            "index.html", "guide/index.html", "surf-magazine/index.html", "about/index.html", "privacy/index.html", "contact/index.html", "app/index.html"}
     live |= {f"spots/{s}/index.html" for s, _ in lb.SPOTS} | {f"guide/{s}/index.html" for s, _ in lb.SPOTS}
     ok(publish.missing_refs(files, files, lambda p: p in live) == {}, "every reference is live or uploaded")
     missing = publish.missing_refs(files, files, lambda p: p in live - {"assets/ks-share-v1.js"})

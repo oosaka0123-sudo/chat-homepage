@@ -108,10 +108,72 @@
       picked.forEach(function (p) { var c = card(p, "h3"); if (c) list.appendChild(c); });
     }).catch(function () {});
   }
+  function cleanShareUrl(raw) {
+    var u = new URL(raw);
+    u.search = "";
+    u.hash = "";
+    return u.href;
+  }
+  function setupHeaderShare(root) {
+    var button = root && root.querySelector("[data-klb-header-share-button]");
+    var status = root && root.querySelector("[data-klb-header-share-status]");
+    if (!button || button.getAttribute("data-done")) return;
+    button.setAttribute("data-done", "1");
+    var timer;
+    function showStatus(text) {
+      if (!status) return;
+      status.textContent = text;
+      status.hidden = !text;
+      clearTimeout(timer);
+      if (text) {
+        timer = setTimeout(function () {
+          status.textContent = "";
+          status.hidden = true;
+        }, 2200);
+      }
+    }
+    button.addEventListener("click", function () {
+      if (button.disabled) return;
+      button.disabled = true;
+      showStatus("");
+      var canonicalEl = document.querySelector('link[rel="canonical"]');
+      var canonical = canonicalEl && canonicalEl.getAttribute("href");
+      var url = cleanShareUrl(canonical || window.location.href);
+      var title = document.title || "九州サーファーKS";
+      var copied = false;
+      function finish() {
+        button.disabled = false;
+        if (!copied && status && status.textContent !== "") showStatus("");
+      }
+      function fallbackCopy() {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          return navigator.clipboard.writeText(url).then(function () {
+            copied = true;
+            showStatus("リンクをコピーしました");
+          }, function () {
+            window.prompt("このページのURLをコピーしてください", url);
+          });
+        }
+        window.prompt("このページのURLをコピーしてください", url);
+        return Promise.resolve();
+      }
+      var action;
+      if (typeof navigator.share === "function" && (typeof navigator.canShare !== "function" || navigator.canShare({ title: title, url: url }))) {
+        action = navigator.share({ title: title, url: url }).catch(function (err) {
+          if (err && err.name === "AbortError") return;
+          return fallbackCopy();
+        });
+      } else {
+        action = fallbackCopy();
+      }
+      Promise.resolve(action).then(finish, finish);
+    });
+  }
   function start() {
     var list = document.querySelector("[data-klb-list]");
     if (list) setupIndex(list);
     Array.prototype.forEach.call(document.querySelectorAll("[data-klb-cards]"), setupBlock);
+    Array.prototype.forEach.call(document.querySelectorAll("[data-klb-header-share]"), setupHeaderShare);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();

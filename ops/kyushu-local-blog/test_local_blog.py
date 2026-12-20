@@ -138,6 +138,22 @@ def test_build_gate_and_output():
     ok(f'local-blog/{p["_id"]}/index.html' not in out, "blocked slugs are not built")
 
 
+def test_header_share():
+    p = sample()
+    after = build([p], "2026-12-12T12:00:00+09:00")
+    for path, raw in after.items():
+        if path.endswith(".html"):
+            page = raw.decode()
+            ok('class="klb-header-actions"' in page and "data-klb-header-share-button" in page, "header share button: " + path)
+            ok('stroke-width="1.5"' in page and 'class="klb-share-toast"' in page, "borderless 3-node icon and toast: " + path)
+            ok('<details class="menu">' in page and 'class="klb-ham"' in page, "hairline hamburger inside details.menu: " + path)
+            ok("☰ メニュー" not in page, "old text menu label removed: " + path)
+    css = after["local-blog/local-blog.css"].decode()
+    ok("list-style:none" in css and "::-webkit-details-marker{display:none}" in css, "disclosure triangle suppressed in CSS")
+    js = after["local-blog/local-blog.js"].decode()
+    ok("リンクをコピーしました" in js and "AbortError" in js and "clipboard" in js and "prompt" in js, "share JS handles share, abort, clipboard toast, and prompt fallback")
+
+
 def test_escaping():
     p = sample(title="青島の&quot;祭り&quot;と“夜”の灯り")
     page = build([p], "2026-12-12T12:00:00+09:00")[f'local-blog/{p["_id"]}/index.html'].decode()

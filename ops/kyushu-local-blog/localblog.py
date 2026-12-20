@@ -464,7 +464,11 @@ def asset_version(*parts: bytes) -> str:
 
 
 def _menu(cfg: dict, current: str = "") -> str:
-    links = ['<a href="/guide/">サーフガイド</a>', '<a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>']
+    links = [
+        '<a href="/guide/">サーフガイド</a>',
+        '<a href="/surf-magazine/">サーフィンマガジン</a>',
+        '<a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>',
+    ]
     links += [f'<a href="/spots/{s}/">{n}</a>' for s, n in SPOTS]
     return ('<header class="site-header"><a class="brand" href="/"><img class="brand-mark" src="/assets/ks-logo-20261202.png" alt="KS" '
             'width="54" height="36" style="display:block;object-fit:contain;align-self:center"><span class="brand-copy">KYUSHU SURFER</span></a>'
@@ -483,8 +487,12 @@ def _menu(cfg: dict, current: str = "") -> str:
 
 def _footer() -> str:
     grid = "".join(f'<a href="/spots/{s}/">{n}</a>' for s, n in SPOTS)
-    return ('<footer class="site-footer"><div class="footer-spot-nav"><strong>九州13ポイント</strong><nav class="footer-spot-grid">' + grid +
-            '</nav></div><nav class="legal"><a href="/guide/">サーフガイド</a><a href="/local-blog/" data-ks-local-blog-legal>地域ブログ</a>'
+    guide_grid = "".join(f'<a href="/guide/{s}/">{n}</a>' for s, n in SPOTS)
+    return ('<footer class="site-footer">'
+            '<div class="footer-spot-nav"><strong>九州13ポイント</strong><nav class="footer-spot-grid">' + grid + '</nav></div>'
+            '<div class="footer-spot-nav"><strong>九州13ポイント サーフガイド</strong><nav class="footer-spot-grid" aria-label="各ポイントのサーフガイド">' + guide_grid + '</nav></div>'
+            '<nav class="legal"><a href="/guide/">サーフガイド</a><a href="/surf-magazine/">サーフィンマガジン</a>'
+            '<a href="/local-blog/" data-ks-local-blog-legal>地域ブログ</a>'
             '<a href="/about/">サイト概要</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a>'
             '<a href="/app/">アプリとして追加</a></nav><span>KYUSHU SURFER KS</span></footer>')
 
@@ -564,9 +572,17 @@ def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version
             f'<ul class="klb-list" data-klb-list data-ids="{E(ids)}">' + cards + "</ul>" + empty +
             '<p class="klb-note">記事は公式サイト・自治体・観光協会のページで確かめた内容です。日時や料金は変わることがあるので、お出かけ前に各記事の出典で最新情報を確認してください。</p>'
             + SHARE + "</main>")
+    og_image = ""
+    for p in posts:
+        img = _image_url(p, images)
+        if img.endswith(".webp"):
+            og_image = cfg["site"] + img
+            break
+    if not og_image and posts:
+        og_image = cfg["site"] + _image_url(posts[0], images)
     return _page(cfg, "九州の地域ブログ｜イベント・グルメ・季節の話題｜九州サーファーKS",
                  "木崎浜・青島・芥屋など九州13ポイントのまわりの地域の話題。イベント、グルメ、街のニュース、季節の見どころを毎日1本。",
-                 cfg["site"] + "/local-blog/", body, version)
+                 cfg["site"] + "/local-blog/", body, version, og_image)
 
 
 def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, bytes], version: str) -> str:

@@ -33,8 +33,9 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(publish.allowed_write("assets/app.js"))
 
     def test_public_bundle_loads_and_enforces_publish_date(self):
-        files, posts, ver = publish.load_public_bundle(HERE / "public", as_of_date="2026-12-19")
+        files, posts, ver = publish.load_public_bundle(HERE / "public", as_of_date="2026-12-20")
         self.assertGreaterEqual(len(posts), 5)
+        self.assertTrue(all(p["date"] <= "2026-12-20" for p in posts))
         self.assertEqual(len(ver), 10)
         self.assertIn("surf-magazine/sitemap.xml", files)
         # Earlier cutoff hides newer articles
@@ -42,7 +43,7 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(all(p["date"] <= "2026-12-16" for p in earlier))
 
     def test_patch_page_preserves_local_blog_and_order_is_exact(self):
-        _, posts, ver = publish.load_public_bundle(HERE / "public", as_of_date="2026-12-19")
+        _, posts, ver = publish.load_public_bundle(HERE / "public", as_of_date="2026-12-20")
         raw = (
             '<!doctype html><html><head><title>木崎浜</title></head><body>'
             '<header class="site-header"><details class="menu"><summary>☰</summary>'

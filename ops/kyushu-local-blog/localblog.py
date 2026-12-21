@@ -27,6 +27,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "kyushu-social-20261221"))
+from social_links import navigation
+
+
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = HERE / "config.json"
 JST = dt.timezone(dt.timedelta(hours=9))
@@ -494,7 +498,7 @@ def _footer() -> str:
             '<nav class="legal"><a href="/guide/">サーフガイド</a><a href="/surf-magazine/">サーフィンマガジン</a>'
             '<a href="/local-blog/" data-ks-local-blog-legal>地域ブログ</a>'
             '<a href="/about/">サイト概要</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a>'
-            '<a href="/app/">アプリとして追加</a></nav><span>KYUSHU SURFER KS</span></footer>')
+            '<a href="/app/">アプリとして追加</a></nav><span>KYUSHU SURFER KS</span>' + navigation("footer") + '</footer>')
 
 
 SHARE = ('<div class="ks-share" data-share><button class="ks-share-button" type="button" data-share-button><svg aria-hidden="true" width="16" '

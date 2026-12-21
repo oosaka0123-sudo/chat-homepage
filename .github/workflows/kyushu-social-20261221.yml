@@ -1,0 +1,78 @@
+name: Kyushu social links publication
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/kyushu-social-20261221/**'
+      - 'ops/kyushu-local-blog/localblog.py'
+      - 'ops/kyushu-surf-magazine/publish.py'
+      - '.github/workflows/kyushu-social-20261221.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/kyushu-social-20261221/**'
+      - '.github/workflows/kyushu-social-20261221.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-social-pr-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Offline unit and isolation checks
+        run: |
+          set -euo pipefail
+          python3 -m py_compile ops/kyushu-social-20261221/publish.py ops/kyushu-social-20261221/test_publish.py
+          python3 -E ops/kyushu-social-20261221/test_publish.py
+          python3 -E ops/kyushu-local-blog/test_local_blog.py
+          python3 -E ops/kyushu-surf-magazine/test_publish.py
+      - name: Read-only live preflight plan
+        run: python3 -E ops/kyushu-social-20261221/publish.py plan
+
+  publish:
+    needs: [verify]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Publish social links with backup and HTTPS byte verification
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+          KS_SOCIAL_BACKUP_DIR: ${{ runner.temp }}/ks-social-backup
+        run: |
+          set -euo pipefail
+          if [ -z "$KYUSHU_FTP_USER" ] || [ -z "$KYUSHU_FTP_PASSWORD" ]; then
+            echo "::error::Kyushu FTPS credentials are missing; publication failed."
+            exit 1
+          fi
+          python3 -E ops/kyushu-social-20261221/publish.py publish
+      - name: Keep backup of replaced files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyushu-social-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/ks-social-backup
+          if-no-files-found: ignore
+          retention-days: 30

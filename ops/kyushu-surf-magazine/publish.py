@@ -28,7 +28,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kyushu-social-20261221"))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "kyushu-social-20261221"))
 from social_links import add_social
 
 

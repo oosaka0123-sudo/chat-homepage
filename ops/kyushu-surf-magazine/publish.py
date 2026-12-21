@@ -28,6 +28,10 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kyushu-social-20261221"))
+from social_links import add_social
+
+
 HOME = "https://kyushu.rss7.net/"
 HOST = "ftp.lolipop.jp"
 ROOT = "/kyushu"
@@ -221,6 +225,7 @@ def load_public_bundle(public_dir: Path, as_of_date: str | None = None) -> tuple
         if rel.endswith(".html"):
             check(raw.count(INDEXED.encode()) == 1, "Generated HTML must be index,follow once: " + rel)
             check(b"klb-" not in raw, "Generated magazine HTML must not contain klb- classes: " + rel)
+            active_files[rel] = add_social(raw)
 
     ver = asset_version(active_files["surf-magazine/magazine.css"], active_files["surf-magazine/magazine.js"])
     return active_files, published, ver

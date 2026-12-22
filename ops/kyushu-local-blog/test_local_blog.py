@@ -161,10 +161,10 @@ def test_nav_footer_and_ogp():
     p = sample()
     webp = b"RIFF" + b"\x00" * 4 + b"WEBP" + b"\x00" * 1024
     after = build([p], "2026-12-12T12:00:00+09:00", images={p["_id"]: webp})
-    expected_header = (
-        ["/guide/", "/surf-magazine/", "/local-blog/"]
-        + [f"/spots/{s}/" for s, _ in lb.SPOTS]
-    )
+    expected_header = ["/guide/", "/surf-magazine/", "/local-blog/"]
+    for s, _ in lb.SPOTS:
+        expected_header.append(f"/spots/{s}/")
+        expected_header.append(f"/guide/{s}/")
     expected_guide_grid = [f"/guide/{s}/" for s, _ in lb.SPOTS]
     expected_legal = [
         "/guide/", "/surf-magazine/", "/local-blog/",
@@ -178,7 +178,7 @@ def test_nav_footer_and_ogp():
         ok(m_nav is not None, "header site menu present: " + path)
         if m_nav:
             hrefs = re.findall(r'href="([^"]+)"', m_nav.group(1))
-            ok(len(hrefs) == 16 and hrefs == expected_header, f"16 unified header links in {path}: {hrefs}")
+            ok(len(hrefs) == 29 and hrefs == expected_header, f"29 unified header links (with GUIDE badges) in {path}: {hrefs}")
         m_guide = re.search(r'<nav class="footer-spot-grid" aria-label="各ポイントのサーフガイド">(.*?)</nav>', page)
         ok(m_guide is not None, "footer guide 13-spot grid present: " + path)
         if m_guide:

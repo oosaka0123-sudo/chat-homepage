@@ -467,13 +467,36 @@ def asset_version(*parts: bytes) -> str:
     return hashlib.sha256(b"".join(parts)).hexdigest()[:10]
 
 
+SPOT_PREFS = {
+    "kizakihama": "宮崎", "okuragahama": "宮崎", "keya": "福岡", "aoshima": "宮崎",
+    "eguchihama": "鹿児島", "koigaura": "宮崎", "kanegahama": "宮崎", "hitotsuba": "宮崎",
+    "hatsu": "福岡", "ikuragahama": "宮崎", "mitoma": "福岡", "tategami": "佐賀",
+    "umegahama": "宮崎",
+}
+WAVE_ICON_SVG = (
+    '<svg class="ks-menu-wave" aria-hidden="true" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round">'
+    '<path d="M3 8c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'
+    '<path d="M3 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'
+    '<path d="M3 16c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'
+    "</svg>"
+)
+
+
 def _menu(cfg: dict, current: str = "") -> str:
-    links = [
-        '<a href="/guide/">サーフガイド</a>',
-        '<a href="/surf-magazine/">サーフィンマガジン</a>',
-        '<a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>',
-    ]
-    links += [f'<a href="/spots/{s}/">{n}</a>' for s, n in SPOTS]
+    top_links = (
+        '<div class="ks-menu-top">'
+        '<a href="/guide/">サーフガイド</a>'
+        '<a href="/surf-magazine/">サーフィンマガジン</a>'
+        '<a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>'
+        '</div>'
+    )
+    rows = "".join(
+        f'<div class="ks-menu-row">{WAVE_ICON_SVG}'
+        f'<a class="ks-menu-spot" href="/spots/{s}/">{n}（{SPOT_PREFS.get(s, "")}）</a>'
+        f'<a class="ks-menu-guide" href="/guide/{s}/">GUIDE</a></div>'
+        for s, n in SPOTS
+    )
     return ('<header class="site-header"><a class="brand" href="/"><img class="brand-mark" src="/assets/ks-logo-20261202.png" alt="KS" '
             'width="54" height="36" style="display:block;object-fit:contain;align-self:center"><span class="brand-copy">KYUSHU SURFER</span></a>'
             '<div class="klb-header-actions" data-klb-header-share>'
@@ -486,7 +509,7 @@ def _menu(cfg: dict, current: str = "") -> str:
             '<span class="klb-share-toast" data-klb-header-share-status role="status" aria-live="polite" hidden></span>'
             '<details class="menu"><summary aria-label="メニューを開く" title="メニュー">'
             '<span class="klb-ham" aria-hidden="true"><span></span><span></span><span></span></span></summary>'
-            '<nav aria-label="サイトメニュー">' + "".join(links) + "</nav></details></div></header>")
+            '<nav aria-label="サイトメニュー">' + top_links + '<p class="ks-menu-label">九州13ポイント</p>' + rows + "</nav></details></div></header>")
 
 
 def _footer() -> str:

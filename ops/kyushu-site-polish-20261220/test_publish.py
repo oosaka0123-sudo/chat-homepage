@@ -99,8 +99,10 @@ def test_main_pages_and_idempotence() -> None:
     out = pub.patch_html("spots/kizakihama/index.html", raw)
     s = out.decode("utf-8")
     assert mag in s and lb in s
-    assert 'aria-current="page">木崎浜</a>' in s
-    assert s.count('<a href="/spots/') >= 13
+    assert 'aria-current="page">木崎浜（宮崎）</a>' in s
+    assert '<a class="ks-menu-guide" href="/guide/kizakihama/">GUIDE</a>' in s
+    assert s.count('class="ks-menu-guide"') == 13
+    assert s.count('<a class="ks-menu-spot" href="/spots/') == 13
     assert 'href="/guide/">サーフガイド</a><a href="/surf-magazine/" data-ks-surf-magazine-link>サーフィンマガジン</a><a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>' in s
     assert 'class="ks-share"' not in s
     assert len(re.findall(r'<nav class="legal">.*?</nav>', s)) == 1

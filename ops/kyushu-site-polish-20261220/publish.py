@@ -187,27 +187,45 @@ HEADER_CSS_CANONICAL = (
     ".ks-header-actions .menu summary::-webkit-details-marker{display:none}\n"
     ".ks-header-actions .menu summary:hover{border-color:rgba(244,239,230,.65);"
     "background:rgba(172,207,222,.08)}\n"
-    ".ks-header-actions .menu nav{top:calc(100% + 8px);right:0;width:min(340px,calc(100vw - 24px));"
-    "padding:12px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;"
-    "background:rgba(7,28,40,.97);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);"
-    "border:1px solid rgba(172,207,222,.28);border-radius:12px;box-shadow:0 20px 44px rgba(2,10,16,.6)}\n"
-    ".ks-header-actions .menu nav a{grid-column:span 3;display:flex;align-items:center;"
-    "justify-content:space-between;min-height:36px;padding:6px 10px;border-radius:7px;"
-    "border:1px solid rgba(172,207,222,.14);background:rgba(10,41,55,.42);color:#f4efe6;"
-    "font:400 12.5px/1.25 system-ui,-apple-system,sans-serif;text-decoration:none;"
-    "transition:border-color .16s ease,background-color .16s ease,color .16s ease}\n"
-    ".ks-header-actions .menu nav a:hover{border-color:rgba(172,207,222,.4);background:rgba(172,207,222,.1)}\n"
-    ".ks-header-actions .menu nav a:nth-child(-n+3){grid-column:span 2;justify-content:center;"
-    "text-align:center;min-height:38px;padding:6px 4px;border-radius:8px;"
-    "background:rgba(244,93,67,.1);border-color:rgba(244,93,67,.32);font-size:11px;font-weight:500;line-height:1.2}\n"
-    ".ks-header-actions .menu nav a:nth-child(-n+3):hover{border-color:rgba(244,93,67,.62);background:rgba(244,93,67,.18)}\n"
-    ".ks-header-actions .menu nav a:nth-child(4),.ks-header-actions .menu nav a:nth-child(5){margin-top:6px}\n"
-    ".ks-header-actions .menu nav a[aria-current=\"page\"]{border-color:rgba(244,93,67,.7);"
-    "background:rgba(244,93,67,.14);color:#fffaf2;font-weight:600}\n"
-    ".ks-header-actions .menu nav a[aria-current=\"page\"]::after{content:\"\";width:6px;height:6px;"
-    "border-radius:999px;background:#f45d43;flex-shrink:0;margin-left:6px}\n"
+    ".ks-header-actions .menu[open] summary{border-color:rgba(244,93,67,.78);color:#f45d43;background:rgba(244,93,67,.08)}\n"
+    ".ks-header-actions .menu[open] .ks-ham span:nth-child(1){transform:translateY(6.5px) rotate(45deg)}\n"
+    ".ks-header-actions .menu[open] .ks-ham span:nth-child(2){opacity:0}\n"
+    ".ks-header-actions .menu[open] .ks-ham span:nth-child(3){transform:translateY(-6.5px) rotate(-45deg)}\n"
+    ".ks-header-actions .menu nav{position:fixed;top:68px;left:0;right:0;bottom:0;width:100%;max-width:none;"
+    "overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:14px 16px 36px;"
+    "background:rgba(6,22,32,.98);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);"
+    "border:0;border-top:1px solid rgba(172,207,222,.2);border-radius:0;z-index:60;box-sizing:border-box}\n"
+    "@media(min-width:760px){.ks-header-actions .menu nav{position:absolute;top:calc(100% + 8px);"
+    "left:auto;right:0;bottom:auto;width:410px;max-height:calc(100vh - 110px);padding:14px;"
+    "border:1px solid rgba(172,207,222,.26);border-radius:12px;box-shadow:0 22px 48px rgba(2,10,16,.65)}}\n"
+    ".ks-header-actions .ks-menu-top{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;"
+    "margin-bottom:4px;border-bottom:1px solid rgba(172,207,222,.16)}\n"
+    ".ks-header-actions .ks-menu-top a{display:flex;align-items:center;justify-content:space-between;"
+    "min-height:46px;padding:0 14px;border:1px solid rgba(244,93,67,.35);border-radius:8px;"
+    "background:rgba(244,93,67,.09);color:#f4efe6;font:500 14px/1.2 system-ui,-apple-system,sans-serif;"
+    "text-decoration:none;white-space:nowrap;transition:border-color .16s ease,background-color .16s ease}\n"
+    ".ks-header-actions .ks-menu-top a::after{content:\"›\";color:#f45d43;font-size:18px;line-height:1}\n"
+    ".ks-header-actions .ks-menu-top a:hover{border-color:rgba(244,93,67,.72);background:rgba(244,93,67,.18)}\n"
+    ".ks-header-actions .ks-menu-label{margin:4px 2px 2px;color:#8fb5c4;"
+    "font:500 11px/1.3 system-ui,-apple-system,sans-serif;letter-spacing:.12em}\n"
+    ".ks-header-actions .ks-menu-row{display:flex;align-items:center;gap:8px;min-height:50px;"
+    "padding:5px 10px 5px 12px;border:1px solid rgba(172,207,222,.16);border-radius:8px;"
+    "background:rgba(10,41,55,.45);transition:border-color .16s ease,background-color .16s ease}\n"
+    ".ks-header-actions .ks-menu-row:hover{border-color:rgba(172,207,222,.38);background:rgba(16,52,68,.55)}\n"
+    ".ks-header-actions .ks-menu-row.is-active{border-color:rgba(244,93,67,.8);background:rgba(244,93,67,.12)}\n"
+    ".ks-header-actions .ks-menu-wave{width:18px;height:18px;color:#f45d43;flex-shrink:0}\n"
+    ".ks-header-actions .ks-menu-spot{flex:1;min-width:0;display:flex;align-items:center;min-height:40px;"
+    "color:#f4efe6;font:400 14.5px/1.3 system-ui,-apple-system,sans-serif;text-decoration:none;"
+    "white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n"
+    ".ks-header-actions .ks-menu-row.is-active .ks-menu-spot{color:#f45d43;font-weight:600}\n"
+    ".ks-header-actions .ks-menu-guide{display:inline-flex;align-items:center;justify-content:center;"
+    "min-width:62px;min-height:32px;padding:0 10px;border:1px solid rgba(244,93,67,.65);border-radius:5px;"
+    "background:transparent;color:#f45d43;font:600 11px/1 system-ui,-apple-system,sans-serif;"
+    "letter-spacing:.08em;text-decoration:none;flex-shrink:0;transition:background-color .16s ease,color .16s ease}\n"
+    ".ks-header-actions .ks-menu-guide:hover,.ks-header-actions .ks-menu-row.is-active .ks-menu-guide,"
+    ".ks-header-actions .ks-menu-guide[aria-current=\"page\"]{background:#f45d43;border-color:#f45d43;color:#082331}\n"
     ".ks-ham{display:inline-flex;flex-direction:column;justify-content:center;gap:5px;width:18px;height:18px}\n"
-    ".ks-ham span{display:block;width:18px;height:1.5px;border-radius:1px;background:currentColor}\n"
+    ".ks-ham span{display:block;width:18px;height:1.5px;border-radius:1px;background:currentColor;transition:transform .2s ease,opacity .16s ease}\n"
     "@media(max-width:520px){.ks-header-actions{gap:4px}}\n"
 ).encode("utf-8")
 
@@ -233,22 +251,58 @@ def check(cond: bool, msg: str) -> None:
         raise Stop(msg)
 
 
+WAVE_ICON_SVG = (
+    '<svg class="ks-menu-wave" aria-hidden="true" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round">'
+    '<path d="M3 8c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'
+    '<path d="M3 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'
+    '<path d="M3 16c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'
+    '</svg>'
+)
+
+
+def _short_pref(area: str) -> str:
+    for p in ("鹿児島", "宮崎", "福岡", "佐賀"):
+        if area.startswith(p):
+            return p
+    return area
+
+
 def build_menu_html(path: str) -> str:
-    active_slug = None
+    active_spot = None
+    active_guide = None
     if path.startswith("spots/") and path.endswith("/index.html"):
-        active_slug = path.split("/", 2)[1]
-    links = [
-        '<a href="/guide/">サーフガイド</a>',
-        '<a href="/surf-magazine/" data-ks-surf-magazine-link>サーフィンマガジン</a>',
-        '<a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>',
-    ]
-    for slug, name, _ in SPOTS:
-        cur = ' aria-current="page"' if slug == active_slug else ""
-        links.append(f'<a href="/spots/{slug}/"{cur}>{name}</a>')
+        active_spot = path.split("/", 2)[1]
+    elif path.startswith("guide/") and path.endswith("/index.html"):
+        parts = path.split("/")
+        if len(parts) == 3:
+            active_guide = parts[1]
+    top_links = (
+        '<div class="ks-menu-top">'
+        '<a href="/guide/">サーフガイド</a>'
+        '<a href="/surf-magazine/" data-ks-surf-magazine-link>サーフィンマガジン</a>'
+        '<a href="/local-blog/" data-ks-local-blog-link>地域ブログ</a>'
+        '</div>'
+    )
+    rows = []
+    for slug, name, area in SPOTS:
+        is_cur_spot = slug == active_spot
+        is_cur_guide = slug == active_guide
+        row_cls = "ks-menu-row is-active" if (is_cur_spot or is_cur_guide) else "ks-menu-row"
+        spot_cur = ' aria-current="page"' if is_cur_spot else ""
+        guide_cur = ' aria-current="page"' if is_cur_guide else ""
+        pref = _short_pref(area)
+        rows.append(
+            f'<div class="{row_cls}">{WAVE_ICON_SVG}'
+            f'<a class="ks-menu-spot" href="/spots/{slug}/"{spot_cur}>{name}（{pref}）</a>'
+            f'<a class="ks-menu-guide" href="/guide/{slug}/"{guide_cur}>GUIDE</a></div>'
+        )
     return (
         MENU_SUMMARY_HTML
         + '<nav aria-label="サイトメニュー">'
-        + "".join(links)
+        + top_links
+        + '<p class="ks-menu-label">九州13ポイント</p>'
+        + "".join(rows)
         + '</nav></details>'
     )
 

@@ -43,5 +43,12 @@
     "tier": "flex",
     "note": "ok",
     "input": "svg"
+  },
+  "2026-12-23": {
+    "post": "2026-12-23-yobuko-ikasu-christmas",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex"
   }
 }

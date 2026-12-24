@@ -127,10 +127,12 @@ section{position:relative;padding:88px 0}
 .g-item{scroll-snap-align:center;margin:0}
 .g-media{position:relative;aspect-ratio:9/16;border-radius:16px;overflow:hidden;background:var(--bg-3);border:1px solid var(--line)}
 .g-media video,.g-media img{width:100%;height:100%;object-fit:cover}
-.g-play{position:absolute;inset:auto 12px 12px auto;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(13,12,11,.55);border:1px solid rgba(230,204,154,.4);color:var(--gold-2);pointer-events:none}
+.g-play{position:absolute;inset:auto 12px 12px auto;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(13,12,11,.55);border:1px solid rgba(230,204,154,.4);color:var(--gold-2);cursor:pointer;z-index:2;padding:0}
 .g-play svg{width:14px;height:14px}
 /* 横長動画は字幕（下中央）と終わり画面の文字（右側）を避けて左上に置く */
-.g-wide .g-play{inset:12px auto auto 12px;width:34px;height:34px}
+.g-wide .g-play,.phone .g-play{inset:12px auto auto 12px;width:44px;height:44px}
+.g-play[hidden]{display:none}
+.g-play:hover,.g-play:focus-visible{background:rgba(13,12,11,.85);border-color:var(--gold-2)}
 .g-item figcaption{margin-top:12px;font-size:13px}
 .g-item figcaption span{display:block;font-size:11px;letter-spacing:.18em;color:var(--gold)}
 .hero-cap,.g-note{font-size:12px;color:var(--text-3);text-align:center;margin:14px 0 0;letter-spacing:.04em}

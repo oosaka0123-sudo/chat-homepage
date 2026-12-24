@@ -1,4 +1,4 @@
-# One-off guarded release of the approved Tohoku PR #79. No other files are written.
+# One-off guarded release of the approved Tohoku PR #92. No other files are written.
 name: Tohoku Sendai guide only release
 on:
   pull_request:
@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: oosaka0123-sudo/tohoku-surfer-ks
-          ref: 020e56fdd447749c99073ff816b9479a30f80951
+          ref: b4516cf0b019d5776ff1420ce54d62c501ddee7e
           fetch-depth: 0
           path: tohoku-src
           ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
@@ -35,11 +35,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          test "$(git -C tohoku-src rev-parse HEAD)" = 020e56fdd447749c99073ff816b9479a30f80951
+          test "$(git -C tohoku-src rev-parse HEAD)" = b4516cf0b019d5776ff1420ce54d62c501ddee7e
           git -C tohoku-src merge-base --is-ancestor HEAD origin/main
           python3 tohoku-src/tests/site_build_check.py
           python3 tohoku-src/scripts/build_site.py --output "$RUNNER_TEMP/site"
-      - name: Publish and verify precisely one approved HTML file
+      - name: Publish and verify one approved HTML file and five images
         if: github.event_name == 'workflow_dispatch'
         env:
           CONFIRM_TOHOKU: tohoku.rss7.net
@@ -52,9 +52,14 @@ jobs:
           sys.path.insert(0, 'ops/tohoku-cms-daily')
           import deploy
           expected = {
-              'guides/sendai-shinko/index.html': '59baa2bc131199472bc6d5f33af6aad59762c2e3b5ce30607825c7ab24f27ecd',
+              'guides/sendai-shinko/beach.webp': 'a249cfcdb242b5fff77d28b5228708b826616485d83bcc959f0c3824c1ce7424',
+              'guides/sendai-shinko/bridge.webp': 'cf12e503485e5007a33cae5f92ecb34a9c6db708b485096521d2e7a8b890a31b',
+              'guides/sendai-shinko/dolphins.webp': 'd4ce2e84a572bc47fa9a8d7d74858c9e9420a63facb90faacefbc690ccad2b38',
+              'guides/sendai-shinko/meal.webp': '2d44b6ecd78c4664317b43ac536d375269e6a7a280bf8f979f92b2f19930f13d',
+              'guides/sendai-shinko/outlet.webp': '28d92fec8949adfe41cab07b61838b7b349eefc840b858c7b4a4d0c44a6f1723',
+              'guides/sendai-shinko/index.html': '6650be31f1aac03cb1a6b80c37932218f7154deadd8933100f00746e76a3e27f',
           }
-          # Filter BEFORE opening FTPS; even the full delivery helper sees only this one path.
+          # Filter BEFORE opening FTPS; even the full delivery helper sees only these six paths.
           site = pathlib.Path(os.environ['RUNNER_TEMP']) / 'site'
           files = {rel: (site / rel).read_bytes() for rel in expected}
           deploy.require({rel: deploy.sha(data) for rel, data in files.items()} == expected,
@@ -63,7 +68,12 @@ jobs:
           try:
               for rel in files:
                   current = server.read(rel)
-                  deploy.require(current is not None and deploy.sha(current) in ('f818cfa0ae51e1bc78b5a59ef5bb2f12311b88e747bde6cb5008aacaf69af28b', expected[rel]),
+                  if rel.endswith('/index.html'):
+                      allowed = current is not None and deploy.sha(current) in (
+                          'bc2fc7a581474ffddfd9b555acb8a6fe517de2abe747f4cbee2a94ad480a6957', expected[rel])
+                  else:
+                      allowed = current is None or deploy.sha(current) == expected[rel]
+                  deploy.require(allowed,
                                  'unexpected production version; refusing overwrite: ' + rel)
               log = deploy.deliver(files, server, 'publish', 'full',
                                    expect_digest=deploy.site_digest(files))

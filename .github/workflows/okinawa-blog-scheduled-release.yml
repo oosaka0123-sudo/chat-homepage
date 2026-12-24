@@ -43,21 +43,14 @@ jobs:
           set -euo pipefail
           grep -Fq 'public_files - blog' .github/workflows/okinawa-only-publish.yml
           grep -Fq 'Wave deployment must not contain a blog directory.' .github/workflows/okinawa-only-publish.yml
-      - name: Download only a fresh scheduled producer package from its private repository
-        id: source
+      - name: Check the deploy key and whether today's article is already live
+        id: live
         env:
-          GH_TOKEN: ${{ secrets.OKINAWA_BLOG_SOURCE_READ_TOKEN }}
+          SOURCE_KEY: ${{ secrets.OKINAWA_SOURCE_READONLY_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo '::error::Missing Actions read credential for the Okinawa producer.'
-            exit 1
-          fi
-          repo=oosaka0123-sudo/okinawa-surfer-ks
+          test -n "$SOURCE_KEY" || { echo '::error::Dedicated Okinawa read-only deploy key is not configured.'; exit 1; }
           day="$(TZ=Asia/Tokyo date +%F)"
-          hour="$(TZ=Asia/Tokyo date +%-H)"
-          now="$(date +%s)"
-          min="$(date -d "$day 00:00:00 +0900" +%s)"
           live="$(curl --silent --output /dev/null --proto '=https' --connect-timeout 10 --max-time 20 --header 'Cache-Control: no-cache' --write-out '%{http_code}' "https://okinawa.rss7.net/blog/$day/?v=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || true)"
           if [[ "$live" == 200 ]]; then
             echo "::notice::Today's Okinawa article ($day) is already live. Nothing to do."
@@ -68,29 +61,59 @@ jobs:
             echo "::error::Unexpected status $live for today's article. Nothing was published."
             exit 1
           fi
-          runs="$(gh api --method GET "repos/$repo/actions/workflows/okinawa-blog-preview.yml/runs" -f branch=main -f status=success -f per_page=30)"
-          run="$(jq -r --arg repo "$repo" --argjson min "$min" --argjson now "$now" '
-            [.workflow_runs[] | select(
-                (.event == "schedule" or .event == "workflow_run") and .conclusion == "success" and .head_branch == "main"
-                and .head_repository.full_name == $repo
-                and .path == ".github/workflows/okinawa-blog-preview.yml"
-                and (.created_at | fromdateiso8601) >= $min
-                and (.created_at | fromdateiso8601) <= $now
-              )] | sort_by(.created_at) | last | .id // empty' <<<"$runs")"
-          if [[ ! "$run" =~ ^[0-9]+$ ]]; then
+      # The producer (okinawa-blog-preview.yml in okinawa-surfer-ks) places the exact package
+      # it staged on its okinawa-blog-release branch. The existing read-only deploy key reads
+      # that branch, so no token that can read the producer's Actions is needed.
+      - uses: actions/checkout@v4
+        if: steps.live.outputs.skip != 'true'
+        # A missing branch only means no package has been handed off yet; the next step decides.
+        continue-on-error: true
+        with:
+          repository: oosaka0123-sudo/okinawa-surfer-ks
+          ref: okinawa-blog-release
+          path: producer-release
+          ssh-key: ${{ secrets.OKINAWA_SOURCE_READONLY_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Take only a fresh scheduled producer package for today
+        id: source
+        if: steps.live.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          day="$(TZ=Asia/Tokyo date +%F)"
+          hour="$(TZ=Asia/Tokyo date +%-H)"
+          src="$GITHUB_WORKSPACE/producer-release"
+          fresh="$(python3 -I - "$src/release.json" "$day" <<'PY'
+          import datetime, json, sys
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          path, day = Path(sys.argv[1]), sys.argv[2]
+          try:
+              meta = json.loads(path.read_text(encoding="utf-8")) if path.is_file() and path.stat().st_size < 4096 else {}
+              staged = datetime.datetime.fromisoformat(str(meta.get("staged_at", "")).replace("Z", "+00:00"))
+          except ValueError:
+              meta, staged = {}, None
+          now = datetime.datetime.now(datetime.timezone.utc)
+          ok = (meta.get("day") == day and meta.get("producer_event") in ("schedule", "workflow_run")
+                and isinstance(meta.get("producer_run_id"), int) and staged is not None
+                and staged.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat() == day and staged <= now)
+          print("yes" if ok else "no")
+          PY
+          )"
+          if [[ "$fresh" != yes ]]; then
             if (( hour < 15 )); then
-              echo "::warning::No successful scheduled producer run for $day yet. A later slot will retry."
+              echo "::warning::No successful scheduled producer package for $day yet. A later slot will retry."
               echo 'skip=true' >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "::error::No successful scheduled producer run for $day. Nothing was published."
+            echo "::error::No successful scheduled producer package for $day. Nothing was published."
             exit 1
           fi
-          artifacts="$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=30")"
-          jq -e '[.artifacts[] | select(.name == "okinawa-blog-three-file-release" and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1000000)] | length == 1' <<<"$artifacts" >/dev/null
+          (cd "$src"; test "$(git ls-files | sort | tr '\n' ' ')" = 'okinawa-blog.zip okinawa-blog.zip.sha256 release.json ')
+          size="$(stat -c %s "$src/okinawa-blog.zip")"
+          (( size > 0 && size <= 1000000 ))
           stage="$RUNNER_TEMP/okinawa-blog-stage"
           mkdir "$stage"
-          gh run download "$run" --repo "$repo" --name okinawa-blog-three-file-release --dir "$stage"
+          cp "$src/okinawa-blog.zip" "$src/okinawa-blog.zip.sha256" "$stage/"
           (cd "$stage"; test -f okinawa-blog.zip; test -f okinawa-blog.zip.sha256; test "$(find . -mindepth 1 | wc -l)" -eq 2)
           sha="$(sha256sum "$stage/okinawa-blog.zip" | cut -d' ' -f1)"
           test "$(cat "$stage/okinawa-blog.zip.sha256")" = "$sha  okinawa-blog.zip"
@@ -104,9 +127,10 @@ jobs:
               raise ValueError("Oversize bundle")
           read_bundle(path.read_bytes(), sys.argv[2])
           PY
+          echo "::notice::Using producer run $(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["producer_run_id"])' "$src/release.json") for $day."
           printf 'day=%s\nsha=%s\n' "$day" "$sha" >> "$GITHUB_OUTPUT"
       - name: Reuse the guarded three-file publisher and verify public bytes
-        if: steps.source.outputs.skip != 'true'
+        if: steps.live.outputs.skip != 'true' && steps.source.outputs.skip != 'true'
         env:
           FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}

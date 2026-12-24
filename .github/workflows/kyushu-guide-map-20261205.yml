@@ -1,0 +1,56 @@
+name: Kyushu guide map and sharing release
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-guide-map-20261205/**', '.github/workflows/kyushu-guide-map-20261205.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      approved_sha:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-guide-validation-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline scope and JavaScript checks
+        run: |
+          python3 -E ops/kyushu-guide-map-20261205/publish.py test
+          node --check ops/kyushu-guide-map-20261205/assets/ks-guide-map-v1.js
+          node --check ops/kyushu-guide-map-20261205/assets/ks-share-v1.js
+      - name: Confirm exact approved main revision
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Approved scoped Kyushu operation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MODE: ${{ inputs.mode }}
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: python3 -E ops/kyushu-guide-map-20261205/publish.py "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+        with:
+          name: kyushu-guide-map-previous-public-files
+          path: kyushu-guide-map-backup/
+          if-no-files-found: ignore
+          retention-days: 7

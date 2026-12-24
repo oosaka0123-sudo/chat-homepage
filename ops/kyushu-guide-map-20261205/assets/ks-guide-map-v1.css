@@ -1,0 +1,21 @@
+/* Kyushu home guide-map candidate; preserve existing typography and palette. */
+.ks-guide-map [hidden]{display:none!important}
+.ks-map-canvas{height:clamp(320px,65vw,510px);width:100%;border-radius:12px;border:1px solid var(--line2);background:var(--panel);margin:.75rem 0}
+.ks-map-controls,.ks-map-links{display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0}
+.ks-map-controls button,.ks-map-location,.ks-map-list button,.ks-map-links a{min-height:44px;border:1px solid var(--line2);border-radius:7px;padding:.5rem .75rem;background:var(--panel);color:var(--text);font:600 14px/1.3 system-ui,sans-serif;text-decoration:none;display:inline-flex;align-items:center;cursor:pointer}
+.ks-map-controls button[aria-pressed=true],.ks-map-list button[aria-pressed=true]{background:var(--wave);color:#082331}
+.ks-map-controls button:focus-visible,.ks-map-list button:focus-visible,.ks-map-links a:focus-visible,.ks-map-location:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.ks-map-selection{border:1px solid var(--line2);border-radius:10px;padding:1rem;margin:1rem 0;background:var(--panel)}
+.ks-map-selection h3{font-size:20px;margin:.2rem 0}
+.ks-map-selection p{margin:.3rem 0;color:var(--muted);overflow-wrap:anywhere}
+.ks-map-links a:last-child{background:var(--wave);color:#082331}
+.ks-map-pin{box-sizing:border-box;border-radius:50%;background:#818a91;border:2px solid #fff;box-shadow:0 1px 4px #24343c}
+.ks-map-pin span{display:block;width:100%;height:100%;border-radius:50%}
+.ks-map-pin-selected{outline:3px solid #ee583c;outline-offset:2px}
+.ks-map-list{margin:.75rem 0}
+.ks-map-list summary{cursor:pointer;padding:.6rem 0}
+.ks-map-list ul{list-style:none;padding:0;margin:.5rem 0;display:grid;gap:.45rem}
+.ks-map-list li{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;padding:.35rem;border-bottom:1px solid var(--line)}
+.ks-map-list li a{padding:.4rem 0;color:var(--text);font-size:13px}
+.ks-guide-map [data-map-status]{font:13px/1.6 system-ui,sans-serif;color:var(--muted)}
+.ks-map-canvas .leaflet-control-attribution{font-size:10px;max-width:100%;white-space:normal}

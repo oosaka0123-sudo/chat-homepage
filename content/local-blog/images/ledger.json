@@ -52,5 +52,12 @@
     "tier": "flex",
     "note": "ok",
     "input": "svg"
+  },
+  "2026-12-24": {
+    "post": "2026-12-24-eda-shrine-misogi-pond",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex"
   }
 }

@@ -64,9 +64,11 @@
   },
   "2026-12-25": {
     "post": "2026-12-25-itoshima-oyster-huts",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
-    "tier": "flex"
+    "tier": "flex",
+    "note": "ok",
+    "input": "svg"
   }
 }

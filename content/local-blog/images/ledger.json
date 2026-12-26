@@ -115,5 +115,61 @@
     "tier": "flex",
     "reserved": "2026-12-19",
     "note": "ok"
+  },
+  "post:2026-12-27-yomitan-zakimi-castle": {
+    "post": "2026-12-27-yomitan-zakimi-castle",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
+  },
+  "post:2026-12-28-ginoza-michinoeki-sweets": {
+    "post": "2026-12-28-ginoza-michinoeki-sweets",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
+  },
+  "post:2026-12-29-kunigami-hedo-head-line": {
+    "post": "2026-12-29-kunigami-hedo-head-line",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
+  },
+  "post:2026-12-30-yomitan-toguchi-beach-sunset": {
+    "post": "2026-12-30-yomitan-toguchi-beach-sunset",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
+  },
+  "post:2026-12-31-chatan-american-village-illumination": {
+    "post": "2026-12-31-chatan-american-village-illumination",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
+  },
+  "post:2027-01-01-hamahiga-shirumichu": {
+    "post": "2027-01-01-hamahiga-shirumichu",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
+  },
+  "post:2027-01-02-okinawa-january-sunrise": {
+    "post": "2027-01-02-okinawa-january-sunrise",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex",
+    "reserved": "2026-12-26"
   }
 }

@@ -100,58 +100,65 @@
   },
   "post:2026-12-27-misawa-aviation-museum-winter": {
     "post": "2026-12-27-misawa-aviation-museum-winter",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   },
   "post:2026-12-28-matsushima-oyster-sake-harbor-lights": {
     "post": "2026-12-28-matsushima-oyster-sake-harbor-lights",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   },
   "post:2026-12-29-hachinohe-mutsuminato-market-breakfast": {
     "post": "2026-12-29-hachinohe-mutsuminato-market-breakfast",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   },
   "post:2026-12-30-hamadori-first-sunrise-2027": {
     "post": "2026-12-30-hamadori-first-sunrise-2027",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   },
   "post:2026-12-31-oga-namahage-new-years-eve": {
     "post": "2026-12-31-oga-namahage-new-years-eve",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   },
   "post:2027-01-01-sendai-espal-hatsuuri-2027": {
     "post": "2027-01-01-sendai-espal-hatsuuri-2027",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   },
   "post:2027-01-02-kamo-aquarium-winter-2027": {
     "post": "2027-01-02-kamo-aquarium-winter-2027",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
     "tier": "flex",
-    "reserved": "2026-12-26"
+    "reserved": "2026-12-26",
+    "note": "ok"
   }
 }

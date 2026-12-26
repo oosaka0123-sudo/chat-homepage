@@ -70,5 +70,12 @@
     "tier": "flex",
     "note": "ok",
     "input": "svg"
+  },
+  "2026-12-26": {
+    "post": "2026-12-26-hyuga-umagase-cliffs",
+    "status": "reserved",
+    "calls": 0,
+    "model": "gemini-2.5-flash-image",
+    "tier": "flex"
   }
 }

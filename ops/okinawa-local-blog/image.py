@@ -66,10 +66,10 @@ THEMES = {
     "ocean": "the clean sea, coral reef and beach the article describes",
 }
 TIMES = {
-    "dawn": "at dawn, in the first light of sunrise",
-    "day": "in bright daytime under a clear blue sky",
-    "sunset": "at sunset, in warm golden evening light",
-    "night": "at night, under a starry sky with warm lights",
+    "dawn": "at dawn just after sunrise, the sun already above the horizon, a bright clear sky and fresh morning light, everything well lit",
+    "day": "in bright daytime midday sunshine under a deep clear blue sky with a few white clouds, strong sunlight and crisp shadows",
+    "sunset": "at sunset, but brightly exposed: the sun still above the horizon, a glowing golden and orange sky, the whole scene well lit and colorful",
+    "night": "in the evening blue hour just after sunset, the sky still a bright deep blue rather than black, many warm lights glowing, the scene brightly lit and easy to see",
 }
 CLOCK_RE = re.compile(r"(?<!\d)([01]?\d|2[0-3])[:：][0-5]\d")
 
@@ -104,13 +104,16 @@ def prompt(post: dict) -> str:
             "a cartoon or a simple shapes drawing. "
             "Style: exactly halfway between ultra-detailed photorealism and high-quality Japanese anime background art "
             "(semi-real), like a richly painted anime film background with photographic detail: real materials and "
-            "textures, natural depth, luminous light, soft haze and sparkling reflections, with a fantastical and "
-            "mysterious atmosphere. "
+            "textures, natural depth, luminous light and sparkling reflections. "
+            "Bright and cheerful: high-key bright exposure, vivid saturated colors, clear air with no gloom, no dark "
+            "or murky areas, no heavy shadows and no dull haze; even sunset and evening scenes stay bright and colorful. "
+            "Very high resolution and razor-sharp fine detail everywhere, from the foreground to the far horizon. "
+            "Shot with a wide-angle lens: a broad, open view that shows a lot of the landscape and sky. "
             f'What the article is about (in Japanese; use it only to choose what to show, never write it): "{about}". '
             f"Main subject, large and close in the foreground: {theme}. "
             f"Time: {time_of_day(post)}, in {season(post['date'])}. "
             f"Place: the seaside of Okinawa Island near {scene}; that landmark may appear small in the far background or be left out. "
-            "Wide 16:9 landscape. "
+            "Wide 16:9 landscape, wide-angle. "
             "Strictly no people, no faces, no human figures, no animals in focus, no text, no letters, no numbers, "
             "no signs, no logos, no brand names, no flags, and no realistic depiction of any real shop or building front.")
 

@@ -9,6 +9,7 @@
     画像が使えなくても二度と呼ばない
   - 失敗したとき、または GEMINI_API_KEY が無いときは何も作らず、記事は SVG のイラストのまま
   - 入力画像は送らず、記事の場所・時間帯・季節・題名と要約から、新しくセミリアル（写実とアニメ背景の中間）の絵を描く
+  - 明るい露出・晴れた空と光・鮮やかな色・高精細・広角。夕方と夜も暗くつぶさず明るめに描く（2026-12-26）
   - 人・顔・文字・ロゴ・実在の店先は描かない
 ワークフローは自動では呼ばない（workflow_dispatch で記事IDを渡したときだけ）。
 
@@ -69,10 +70,10 @@ THEMES = {
     "ocean": "the clean sea and beach the article describes",
 }
 TIMES = {
-    "dawn": "at dawn, in the first light of sunrise",
-    "day": "in bright daytime under a clear blue sky",
-    "sunset": "at sunset, in warm golden evening light",
-    "night": "at night, under a starry sky with warm lights",
+    "dawn": "at dawn sunrise, with the sun just above the horizon lighting the whole scene brightly in fresh morning light and a clear sky",
+    "day": "in bright sunny daytime under a clear deep blue sky with a few white cumulus clouds and strong sunlight",
+    "sunset": "at sunset, with the whole scene still brightly lit in warm golden light under a vivid orange and pink sky, shadows open and not dark",
+    "night": "at early evening twilight (blue hour), with a bright cobalt-blue sky and warm glowing lights, the whole scene clearly lit and easy to see, never dark or murky",
 }
 CLOCK_RE = re.compile(r"(?<!\d)([01]?\d|2[0-3])[:：][0-5]\d")
 
@@ -107,10 +108,15 @@ def prompt(post: dict) -> str:
             "a cartoon or a simple shapes drawing. "
             "Style: exactly halfway between ultra-detailed photorealism and high-quality Japanese anime background art "
             "(semi-real), like a richly painted anime film background with photographic detail: real materials and "
-            "textures, natural depth, luminous light, soft haze and sparkling reflections, with a fantastical and "
-            "mysterious atmosphere. "
+            "textures, natural depth, luminous light and sparkling reflections. "
+            "Brightness and color: bright, high-key exposure with open shadows (nothing crushed to black), clear crisp "
+            "air with no haze or gloom, vivid saturated colors, strong clear light and a gentle sun flare where the sun is "
+            "in view; even a winter or snow scene is bright, with clean white snow. "
+            "Detail: ultra high resolution and razor-sharp detail everywhere, from the foreground to the far horizon. "
+            "Camera: a wide-angle lens (about 16-24mm) with a low, open viewpoint that takes in a wide sweep of sky, "
+            "sea and land, with a deep sense of distance. "
             f'What the article is about (in Japanese; use it only to choose what to show, never write it): "{about}". '
-            f"Main subject, large and close in the foreground: {theme}. "
+            f"Main subject, clearly in the foreground, with the wide landscape opening out behind it: {theme}. "
             f"Time: {time_of_day(post)}, in {season(post['date'])}. "
             f"Place: the seaside of Tohoku, northern Japan, near {scene}; that landmark may appear small in the far background or be left out. "
             "Wide 16:9 landscape. "

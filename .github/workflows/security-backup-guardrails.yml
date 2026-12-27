@@ -1,0 +1,36 @@
+name: Security guardrails for public backups
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/**'
+      - 'docs/BACKUP_SECURITY_POLICY.md'
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/backup_artifact_guard.py'
+      - 'scripts/check_public_backup_guardrails.py'
+      - 'scripts/test_backup_guardrails.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run backup security guardrail unit tests
+        run: python3 -m unittest -v scripts/test_backup_guardrails.py
+
+      - name: Audit all workflows and scripts for public backup risks
+        run: python3 scripts/check_public_backup_guardrails.py

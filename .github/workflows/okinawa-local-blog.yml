@@ -224,6 +224,8 @@ jobs:
           curl --fail --silent --show-error --proto '=https' --max-time 20 -H 'Cache-Control: no-cache' \
             "https://okinawa.rss7.net/about/?olb=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/shell.html" || rm -f "$RUNNER_TEMP/shell.html"
       - name: 5. 公開部 — build
+        env:
+          KS_GUIDE_MAPS_BROWSER_KEY: ${{ secrets.KS_GUIDE_MAPS_BROWSER_KEY }}
         run: |
           set -euo pipefail
           shell=()

@@ -393,6 +393,40 @@ def test_search_sitemap():
             pass
 
 
+def test_place_and_aerial_map():
+    p_plain = sample()
+    out_plain = lb.build({p_plain["_id"]: p_plain}, CFG, {}, now=dt.datetime.fromisoformat("2026-12-14T05:00:00+09:00"), log=lambda m: None, shell=SHELL, maps_key="AIzaSyDummyKeyForUnitTest1234567890")
+    html_plain = out_plain[f'local-blog/{p_plain["_id"]}/index.html'].decode()
+    ok('class="olb-map"' not in html_plain and "<iframe" not in html_plain, "post without place hides map block")
+
+    p_place = sample(place={"name": "座喜味城跡", "query": "座喜味城跡 沖縄県中頭郡読谷村字座喜味708-6"})
+    ok(lb.validate_post(p_place, CFG) == [], "valid place accepted")
+    for bad_place in (
+        {"name": "座喜味城跡"},
+        {"name": "", "query": "読谷村"},
+        {"name": "座喜味城跡", "query": "読谷村", "zoom": 99},
+        {"name": "座喜味城跡", "query": "https://example.com"},
+    ):
+        ok(bool(lb.validate_post(sample(place=bad_place), CFG)), f"bad place rejected: {bad_place}")
+
+    out_nokey = lb.build({p_place["_id"]: p_place}, CFG, {}, now=dt.datetime.fromisoformat("2026-12-14T05:00:00+09:00"), log=lambda m: None, shell=SHELL, maps_key="")
+    html_nokey = out_nokey[f'local-blog/{p_place["_id"]}/index.html'].decode()
+    ok('class="olb-map-go"' in html_nokey and "座喜味城跡へ行く" in html_nokey and "<iframe" not in html_nokey,
+       "place without maps key shows button only")
+
+    dummy_key = "AIzaSyDummyKeyForUnitTest1234567890"
+    out_key = lb.build({p_place["_id"]: p_place}, CFG, {}, now=dt.datetime.fromisoformat("2026-12-14T05:00:00+09:00"), log=lambda m: None, shell=SHELL, maps_key=dummy_key)
+    html_key = out_key[f'local-blog/{p_place["_id"]}/index.html'].decode()
+    ok("<iframe" in html_key and "https://www.google.com/maps/embed/v1/place" in html_key, "maps embed place iframe emitted")
+    ok("maptype=satellite" in html_key and "zoom=18" in html_key and "language=ja" in html_key and "region=JP" in html_key and "solution_id" not in html_key,
+       "satellite zoom=18 locale set and unsupported solution_id omitted")
+    ok('referrerpolicy="strict-origin-when-cross-origin"' in html_key and "allowfullscreen" in html_key,
+       "referrerpolicy and allowfullscreen set")
+    ok('class="olb-map-go"' in html_key and "座喜味城跡へ行く" in html_key, "go button present alongside iframe")
+    ok(html_key.index('class="olb-facts"') < html_key.index('class="olb-map"') < html_key.index("<section><h2>"),
+       "map block placed directly after facts and before body sections")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

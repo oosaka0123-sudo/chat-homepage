@@ -82,9 +82,11 @@
   },
   "2026-12-27": {
     "post": "2026-12-27-fukiagehama-park-new-year-games",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "model": "gemini-2.5-flash-image",
-    "tier": "flex"
+    "tier": "flex",
+    "note": "ok",
+    "input": "svg"
   }
 }

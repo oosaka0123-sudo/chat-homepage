@@ -157,8 +157,26 @@ def strip(rel, text):
     if old:
         after = after[old.end():]
     text = text[:fnav.start()] + inner + after
+    # The independently reviewed LINE recruitment button hides while the share menu is open.
+    # Its CSS references the share toggle but is not share markup. Exempt only the exact
+    # approved style fragment(s), and only on the nine spot pages; keep original text for
+    # byte-identical non-share comparison and continue rejecting every other reference.
+    checked = text
+    line_styles = re.findall(r'<style id="ks-line-float-style">[\s\S]*?</style>', text)
+    if line_styles:
+        need(rel in {f"spots/{slug}/index.html" for slug in SLUGS} and len(line_styles) == 1
+             and text.count('id="ks-line-float-style"') == 1
+             and text.index(line_styles[0]) + len(line_styles[0]) <= head_end(text),
+             f"{rel}: unexpected LINE style placement/count")
+        approved = {
+            "b6000c5d139a4d50b244e7c3b937e0afbdbc233e7e8fb27416286d8269187e9d",
+            "277de0fa533ad77ce9406860218ecc2e86c61f120d511e271277398a5e3b735e",
+        }
+        need(hashlib.sha256(line_styles[0].encode("utf-8")).hexdigest() in approved,
+             f"{rel}: unapproved LINE style")
+        checked = text.replace(line_styles[0], "", 1)
     need(HEAD_START not in text and FOOT_BLOCK.search(text) is None and OLD_BUTTON.search(text) is None
-         and "ks-share" not in text and "page-share" not in text,
+         and "ks-share" not in checked and "page-share" not in checked,
          f"{rel}: share markup outside the expected places")
     return text
 

@@ -8,7 +8,7 @@ https://kyushu.rss7.net/local-blog/ に、九州13ポイントのまわりの地
 | 部署 | 関東KS | 九州KS（ここ） | 動く時 |
 |---|---|---|---|
 | 1. 企画部 | `scripts/local_blog_plan.php` | `localblog.py plan` — 地域の順番（`config.json` の `rotation`）と曜日のカテゴリ、直近45日の題名・出典 | ルーティンの最初 |
-| 2. 取材・執筆部 | 毎朝のルーティン（Claude） | 毎日11:15のルーティン（このタスクのスレッドのClaude）。`ROUTINE.md` | 毎日11:15 JST |
+| 2. 取材・執筆部 | 毎朝のルーティン（Claude） | アンチグラビティ（Google Antigravity のクラウド定期実行、2026-12-28 まではClaude）。`ROUTINE.md` | 毎日11:30 JST |
 | 3. 画像部 | `scripts/local_blog_image.php`（Gemini 1日1枚、失敗したらSVG） | `image.py`（同じ: gemini-2.5-flash-image・Flex、1日1枚、呼ぶ前に予約、失敗時SVG）と `localblog.py` の SVG | 記事の push 直後 |
 | 4. 検査部 | `scripts/validate_local_blog.php` | `localblog.py validate`（形式・文字数・出典・URL/HTML混入・45日の重複・1日1本） | push のたび |
 | 5. 公開部 | GitHub Pages のビルド | `localblog.py build`（一覧・記事・posts.json・CSS・JS。12:00 JST 前の記事は出さない） | push・12:01・毎時53分 |

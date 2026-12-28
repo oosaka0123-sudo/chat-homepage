@@ -1,7 +1,7 @@
 # 東北サーファーKS 地域ブログ（https://tohoku.rss7.net/local-blog/）
-# 部署: 1企画・4検査・5公開は localblog.py、3画像は image.py（Gemini、毎週まこの「はい」のあと手動で最大7枚）、
-# 6本番配信は publish.py。2取材・執筆は毎週土曜のルーティン（Claude）が翌週7本の記事JSONを用意し、
-# まこの「はい」のあと専用ブランチ tohoku-local-blog に push する。その push で content-branch のワークフローが
+# 部署: 1企画・4検査・5公開は localblog.py、3画像は image.py（Gemini、1日1枚まで自動、失敗時SVG）、
+# 6本番配信は publish.py。2取材・執筆は毎日の書き手（アンチグラビティ、ROUTINE.md）が翌日の記事JSONを1本、
+# 専用ブランチ tohoku-local-blog に push する。人の確認は待たない。その push で content-branch のワークフローが
 # このワークフローを main で起動する。記事は日付の日本時間05:00まで出さない（予約公開）。
 # 書くのは /local-blog/ 以下だけ。東北サイトの既存ページ（メニュー・フッターの「地域ブログ」、地点・ガイドページの
 # 「関連記事」欄）は東北のリポジトリ側にあり、東北の配信（Tohoku CMS daily / forecast refresh）には触れない。
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       batch_posts:
-        description: 'まこが週の確認で「はい」と答えた記事ID（カンマ区切り、最大7）。画像を1枚ずつ作る（有料、1枚約3円）。空なら画像なし'
+        description: '画像をまとめて作る記事ID（カンマ区切り、最大7、1枚約3円）。空なら今日と明日の記事だけ自動'
         required: false
         default: ''
         type: string
@@ -107,8 +107,8 @@ jobs:
   image:
     needs: test
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      needs.test.outputs.content == 'true' && inputs.batch_posts != ''
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.test.outputs.content == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -138,17 +138,19 @@ jobs:
         with:
           ref: tohoku-local-blog
           path: blog-branch
-      - name: 3. 画像部 — reserve one image per approved post before any paid call
+      - name: 3. 画像部 — reserve one image per post before any paid call
         if: steps.key.outputs.ready == 'true'
         id: reserve
         env:
           BATCH_POSTS: ${{ inputs.batch_posts }}
         run: |
           set -euo pipefail
-          [[ "$BATCH_POSTS" =~ ^[0-9a-z,\ -]{1,600}$ ]]
+          [[ "$BATCH_POSTS" =~ ^[0-9a-z,\ -]{0,600}$ ]]
           python3 -m pip install --quiet --disable-pip-version-check "$PILLOW"
-          posts="$(python3 -E ops/tohoku-local-blog/image.py reserve-batch --dir=blog-branch/content/local-blog/posts \
-            --images=blog-branch/content/local-blog/images --posts="$BATCH_POSTS")"
+          # Named posts, or (every push and hourly run) today's and tomorrow's post: one paid image per date.
+          if [ -n "$BATCH_POSTS" ]; then pick=(reserve-batch "--posts=$BATCH_POSTS"); else pick=(reserve-daily); fi
+          posts="$(python3 -E ops/tohoku-local-blog/image.py "${pick[@]}" --dir=blog-branch/content/local-blog/posts \
+            --images=blog-branch/content/local-blog/images)"
           list="$(printf '%s\n' "$posts" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+$' | paste -sd, - || true)"
           echo "posts=$list" >> "$GITHUB_OUTPUT"
           if [ -n "$list" ]; then

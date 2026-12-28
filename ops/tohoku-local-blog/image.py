@@ -1,8 +1,9 @@
-"""3. 画像部: 記事ごとに1枚の画像を Google Gemini で作る（有料。毎週まこの「はい」のあとだけ）。
+"""3. 画像部: 記事ごとに1枚の画像を Google Gemini で作る（有料、1日1枚まで。2026-12-28 から確認なしの毎日自動）。
 
 関東サーファーKSの scripts/local_blog_image.php（PR 162・164）と同じ決まりを守る:
   - モデル gemini-2.5-flash-image、Flex 枠（service_tier "flex"、1枚およそ3円）
-  - 1記事1枚。週のまとめで1回に7枚まで（まこが週の確認で「はい」と答えた記事だけ）
+  - 1記事1枚、1つの公開日に1枚まで。今日と明日の日付の記事だけを自動で選ぶ（reserve-daily）
+  - 手動でまとめて作るときは記事IDを渡す（reserve-batch、1回7枚まで）
   - API を呼ぶ前に ledger.json に記事ごとの予約（キー post:記事ID）を書き、ワークフローがその予約を
     コンテンツブランチに push してから呼ぶ（やり直しや異常終了で二重に払わない）
   - 1枚あたりの呼び出しは2回まで。2回目は 429/503（画像が返らない答え）のあと60秒待ってからだけ。200 の答えは、
@@ -11,8 +12,9 @@
   - 入力画像は送らず、記事の場所・時間帯・季節・題名と要約から、新しくセミリアル（写実とアニメ背景の中間）の絵を描く
   - 明るい露出・晴れた空と光・鮮やかな色・高精細・広角。夕方と夜も暗くつぶさず明るめに描く（2026-12-26）
   - 人・顔・文字・ロゴ・実在の店先は描かない
-ワークフローは自動では呼ばない（workflow_dispatch で記事IDを渡したときだけ）。
+記事の push と毎時の同期のたびにワークフローが reserve-daily を呼ぶ。対象が無ければ API は呼ばない。
 
+  python3 -E image.py reserve-daily --dir=POSTS --images=IMAGES                     予約した記事IDを1行ずつ出力
   python3 -E image.py reserve-batch --dir=POSTS --images=IMAGES --posts=ID,ID,...   予約した記事IDを1行ずつ出力
   python3 -E image.py generate      --dir=POSTS --images=IMAGES --post=ID           GEMINI_API_KEY が必要
   python3 -E image.py prompt        --dir=POSTS --post=ID                           送る文を表示（API は呼ばない）
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime as dt
 import io
 import json
 import os
@@ -232,6 +235,24 @@ def reserve_batch(posts: dict, images: Path, wanted: list[str], today: str) -> t
     return reserved, notes
 
 
+def reserve_daily(posts: dict, images: Path, today: str) -> tuple[list[str], list[str]]:
+    """Reserve the image of today's and tomorrow's post. One paid image per publication date, whatever the slug."""
+    day = localblog.parse_date(today)
+    dates = [day.isoformat(), (day + dt.timedelta(days=1)).isoformat()]
+    ledger = load_ledger(images)
+    wanted, notes = [], []
+    for date in dates:
+        ids = sorted(pid for pid, post in posts.items() if post["date"] == date)
+        if not ids:
+            continue
+        if any(key.startswith(f"post:{date}-") for key in ledger):
+            notes.append(f"{date}: this date's image was already tried")
+            continue
+        wanted.append(ids[0])
+    reserved, more = reserve_batch(posts, images, wanted, today)
+    return reserved, notes + more
+
+
 def generate(posts: dict, pid: str, images: Path, call, sleep) -> str:
     ledger = load_ledger(images)
     key = "post:" + pid
@@ -289,7 +310,7 @@ def http_call(key: str):
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["reserve-batch", "generate", "prompt"])
+    ap.add_argument("command", choices=["reserve-daily", "reserve-batch", "generate", "prompt"])
     ap.add_argument("--dir", action="append", default=[])
     ap.add_argument("--images")
     ap.add_argument("--post", default="")
@@ -310,6 +331,12 @@ def main(argv):
         print("--images is required", file=sys.stderr)
         return 2
     images = Path(args.images)
+    if args.command == "reserve-daily":
+        reserved, notes = reserve_daily(posts, images, today)
+        for n in notes:
+            print("No image: " + n, file=sys.stderr)
+        print("\n".join(reserved))
+        return 0
     if args.command == "reserve-batch":
         wanted = [x for x in re.split(r"[\s,]+", args.posts) if x]
         if not all(localblog.ID_RE.match(x) for x in wanted):

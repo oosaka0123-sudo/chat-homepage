@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guarded nine-spot LINE floating button release; no archive or unrelated transfer."""
+"""Guarded nine-spot LINE floating button color release; no archive or unrelated transfer."""
 import argparse
 import hashlib
 import json
@@ -16,10 +16,11 @@ assert len(FILES) == 9
 STYLE = re.compile(rb'<style id="ks-line-float-style">[\s\S]*?</style>')
 BUTTON = re.compile(rb'<a class="ks-line-float"[^>]*>[\s\S]*?</a>')
 PINNED = (
-    "b6000c5d139a4d50b244e7c3b937e0afbdbc233e7e8fb27416286d8269187e9d",
+    "277de0fa533ad77ce9406860218ecc2e86c61f120d511e271277398a5e3b735e",
     "c0de59d22c54dc1720a83cbbda09a330e6b06ab1cde5ee5a0fe01703a5f9899b",
 )
-APPROVED_HEAD = "e301d282bbfefd586fa17dc01057bf6ba9100ec5"
+PRIOR_STYLE_SHA = "b6000c5d139a4d50b244e7c3b937e0afbdbc233e7e8fb27416286d8269187e9d"
+APPROVED_HEAD = "05fbc5d2c20fce41609b48ca92a99792cb4cd070"
 # Existing FTPS/HTTPS helper, restricted to nine existing spot HTML files.
 g.FILES = FILES
 g.GUIDES = ()
@@ -45,17 +46,18 @@ def fragments(source, rel):
     g.need(b'href="/line/"' in matches[1] and b'target=' not in matches[1], "Unexpected destination")
     return tuple(matches)
 
-def patch(raw, rel, parts):
+def patch(raw, rel, parts, prior_style_sha=PRIOR_STYLE_SHA):
     require_page(raw, rel)
     style, button = parts
     old_style, old_button = STYLE.findall(raw), BUTTON.findall(raw)
-    if old_style or old_button or b'ks-line-float' in raw:
-        g.need(old_style == [style] and old_button == [button] and
-               raw.count(b'id="ks-line-float-style"') == raw.count(b'class="ks-line-float"') == 1,
-               "Existing partial, duplicate or different LINE float: " + rel)
+    g.need(len(old_style) == 1 and old_button == [button] and
+           raw.count(b'id="ks-line-float-style"') == raw.count(b'class="ks-line-float"') == 1,
+           "Missing, duplicate or altered LINE float: " + rel)
+    if old_style[0] == style:
         return raw
-    candidate = raw.replace(b"</head>", style + b"\n</head>", 1).replace(b"</body>", button + b"\n</body>", 1)
-    g.need(candidate.replace(style+b"\n", b"", 1).replace(button+b"\n", b"", 1) == raw,
+    g.need(digest(old_style[0]) == prior_style_sha, "Unapproved previous LINE style: " + rel)
+    candidate = raw.replace(old_style[0], style, 1)
+    g.need(candidate.replace(style, old_style[0], 1) == raw,
            "Unrelated HTML bytes changed: " + rel)
     return candidate
 
@@ -113,22 +115,26 @@ def transaction(before, stage, gate, store_factory=g.Store, fetch=g.public):
 
 def self_test():
     rel = FILES[0]
-    markup = ('<html><head><link rel="canonical" href="'+m.TARGET+rel.removesuffix("index.html")+'"></head>'
-              '<body><main data-forecast><div id="daily-forecast">keep</div></main></body></html>').encode()
-    style = b'<style id="ks-line-float-style">.ks-line-float{position:fixed}</style>'
+    previous = b'<style id="ks-line-float-style">.ks-line-float{background:#087b39}</style>'
+    style = b'<style id="ks-line-float-style">.ks-line-float{background:#8bdd43}</style>'
     btn = b'<a class="ks-line-float" href="/line/">LINE</a>'
-    stage = patch(markup, rel, (style, btn))
-    assert stage.replace(style+b"\n",b"").replace(btn+b"\n",b"") == markup
-    assert patch(stage, rel, (style, btn)) == stage
-    for damaged in (markup.replace(b"</head>", style+b"</head>"), stage.replace(btn, btn+btn), markup+b"</body>"):
+    before_html = ('<html><head><link rel="canonical" href="'+m.TARGET+rel.removesuffix("index.html")+'"></head>'
+                   '<body><main data-forecast><div id="daily-forecast">keep</div></main></body></html>').encode()
+    markup = before_html.replace(b"</head>", previous+b"</head>").replace(b"</body>",btn+b"</body>")
+    stage = patch(markup, rel, (style, btn), digest(previous))
+    assert stage.replace(style, previous, 1) == markup
+    assert patch(stage, rel, (style, btn), digest(previous)) == stage
+    for damaged in (before_html, markup.replace(btn,b''), markup.replace(previous,previous+previous),
+                    markup.replace(previous,previous.replace(b'#087b39',b'#ff0000')), markup.replace(btn,btn.replace(b'/line/',b'/wrong/')),
+                    stage.replace(btn,btn+btn), markup+b"</body>"):
         try:
-            patch(damaged, rel, (style, btn))
+            patch(damaged, rel, (style, btn), digest(previous))
         except RuntimeError:
             pass
         else:
-            raise AssertionError("invalid existing HTML accepted")
+            raise AssertionError("invalid previous LINE button accepted")
     try:
-        patch(markup, "guides/taito/index.html", (style, btn))
+        patch(markup, "guides/taito/index.html", (style, btn), digest(previous))
     except RuntimeError:
         pass
     else:
@@ -153,7 +159,7 @@ def self_test():
         assert state == before and set(writes) == set(FILES[:3])
     else:
         raise AssertionError("failure not raised")
-    print("PASS: allowlist, byte-preserving patch, idempotence, conflict stop, pinned manifest, rollback affected subset")
+    print("PASS: allowlist, exact old-to-new style only, unchanged button, idempotence, conflict stop, pinned manifest, rollback affected subset")
 
 def main():
     p = argparse.ArgumentParser()
@@ -175,9 +181,9 @@ def main():
     g.need(re.fullmatch(r"[0-9a-f]{40}", sha) and re.fullmatch(r"[1-9][0-9]{5,19}", run), "Invalid source")
     g.need(m.TOKEN and m.FTP_USER and m.FTP_PASSWORD, "Existing credentials unavailable")
     def gate():
-        pr = m.api("pulls/203")
+        pr = m.api("pulls/204")
         g.need(pr["merged"] and pr["base"]["ref"] == "main" and pr["head"]["sha"] == APPROVED_HEAD,
-               "Approved Kanto PR #203 not merged at reviewed head")
+               "Approved Kanto PR #204 not merged at reviewed head")
         g.need(m.api("commits/main")["sha"] == sha, "Kanto main advanced; refresh source and preflight")
         merged = pr["merge_commit_sha"]
         if merged != sha:

@@ -1,0 +1,61 @@
+name: Kanto guide card section-only repair
+
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/kanto_guide_card_repair.py'
+      - '.github/scripts/kanto_guide_card_repair_manifest.json'
+      - '.github/workflows/kanto-guide-card-repair.yml'
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current Kanto main SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main Pages run for that SHA
+        required: true
+        type: string
+      publish:
+        description: Publish after reviewed preflight digest only
+        type: boolean
+        default: false
+        required: true
+      plan_digest:
+        description: SHA-256 from preflight
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline exact scope and conflict tests
+        run: python3 .github/scripts/kanto_guide_card_repair.py --self-test
+  release:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: kanto-best9-lolipop-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check and optionally publish exact guide fragments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          PUBLISH: ${{ inputs.publish }}
+          PLAN_DIGEST: ${{ inputs.plan_digest }}
+        run: python3 .github/scripts/kanto_guide_card_repair.py

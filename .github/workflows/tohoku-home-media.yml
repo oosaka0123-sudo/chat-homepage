@@ -1,0 +1,90 @@
+name: Tohoku homepage media only
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/tohoku-home-media/**'
+      - '.github/workflows/tohoku-home-media.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [preflight, publish]
+        default: preflight
+        required: true
+      source_sha:
+        type: string
+        required: true
+        description: Full Tohoku main commit SHA
+      site_digest:
+        type: string
+        required: false
+        description: Preflight digest (required to publish)
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('tohoku-home-media-pr-{0}', github.event.pull_request.number) || 'tohoku-domain-bootstrap' }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -E ops/tohoku-home-media/release.py test
+          python3 -E ops/tohoku-cms-daily/deploy.py test
+  deliver:
+    needs: test
+    if: >-
+      github.repository == 'oosaka0123-sudo/chat-homepage' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'oosaka0123-sudo' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate approved inputs
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          MODE: ${{ inputs.mode }}
+          DIGEST: ${{ inputs.site_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [ "$MODE" = publish ]; then [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; fi
+      - uses: actions/checkout@v4
+        with:
+          repository: oosaka0123-sudo/tohoku-surfer-ks
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          path: tohoku-src
+          ssh-key: ${{ secrets.TOHOKU_SOURCE_READONLY_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Verify pinned Tohoku main commit
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C tohoku-src rev-parse HEAD)" = "$SOURCE_SHA"
+          git -C tohoku-src merge-base --is-ancestor "$SOURCE_SHA" origin/main
+      - name: Verify or deliver exact three homepage media files
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          MODE: ${{ inputs.mode }}
+          DIGEST: ${{ inputs.site_digest }}
+          CONFIRM_TOHOKU: tohoku.rss7.net
+          TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$DIGEST" ]; then
+            python3 -E ops/tohoku-home-media/release.py "$MODE" --source tohoku-src --source-sha "$SOURCE_SHA" --digest "$DIGEST"
+          else
+            python3 -E ops/tohoku-home-media/release.py "$MODE" --source tohoku-src --source-sha "$SOURCE_SHA"
+          fi

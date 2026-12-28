@@ -1,0 +1,71 @@
+name: Three-region exact local-blog index release
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/local-blog-index-style-release-20261228/**'
+      - '.github/workflows/local-blog-index-style-release-20261228.yml'
+  workflow_dispatch:
+    inputs:
+      region:
+        required: true
+        type: choice
+        options: [kyushu, okinawa, tohoku]
+      mode:
+        required: true
+        type: choice
+        options: [plan, publish]
+      expected:
+        description: "Approved current live SHA-256 for the one requested region (publish only)"
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test guarded exact patch
+        run: python3 -E ops/local-blog-index-style-release-20261228/test_release.py
+      - name: Plan all three live indexes, read-only
+        if: github.event_name == 'pull_request'
+        run: |
+          for r in kyushu okinawa tohoku; do
+            python3 -E ops/local-blog-index-style-release-20261228/release.py "$r" plan
+          done
+  release:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: ${{ inputs.region == 'kyushu' && 'kyushu-lolipop-publication' || inputs.region == 'okinawa' && 'okinawa-local-blog-publication' || 'tohoku-local-blog-publication' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Live one-page plan
+        if: inputs.mode == 'plan'
+        env:
+          REGION: ${{ inputs.region }}
+        run: python3 -E ops/local-blog-index-style-release-20261228/release.py "$REGION" plan
+      - name: Publish exactly approved one-page digest
+        if: inputs.mode == 'publish'
+        env:
+          REGION: ${{ inputs.region }}
+          EXPECTED: ${{ inputs.expected }}
+          CONFIRM_INDEX_DOMAIN: ${{ format('{0}.rss7.net', inputs.region) }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+          CONFIRM_OKINAWA: okinawa.rss7.net
+          CONFIRM_TOHOKU: tohoku.rss7.net
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CHAT_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          CHAT_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+        run: python3 -E ops/local-blog-index-style-release-20261228/release.py "$REGION" publish --expected "$EXPECTED"

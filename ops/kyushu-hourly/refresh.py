@@ -35,6 +35,33 @@ SPOTS=[
  ("mitoma",33.7022,130.416,33.79166,130.37502,"QF"),
  ("tategami",33.5282,129.95,33.54166,129.95836,"KA"),
  ("umegahama",31.5799,131.412,31.45834,131.45836,"AB")]
+# Open-Meteo returned different sea-grid centers on 2026-12-28 after previously
+# returning the SPOTS coordinates. Both verified generations are allowed per spot;
+# a generic wider tolerance would silently admit unrelated or inland cells.
+# New centers were checked against Natural Earth 1:10m land polygons and the
+# site's coastal coordinates; every accepted cell is offshore and within 20 km.
+# Tategami's default new response (33.5, 129.91669) is INLAND. Request the
+# verified offshore North-West Genkai Sea cell instead; do not move its beach
+# or weather coordinates. The legacy offshore cell remains a valid input.
+MARINE_GRID_ALTERNATES={
+    "kizakihama":(31.833336,131.58334),
+    "okuragahama":(32.41667,131.75),
+    "keya":(33.66667,130.08334),
+    "aoshima":(31.833336,131.58334),
+    "eguchihama":(31.666672,130.25),
+    "koigaura":(31.416672,131.41669),
+    "kanegahama":(32.25,131.66669),
+    "hitotsuba":(31.916672,131.58334),
+    "hatsu":(33.91667,130.58334),
+    "ikuragahama":(32.16667,131.66669),
+    "mitoma":(33.75,130.33334),
+    "tategami":(33.583336,129.91669),
+    "umegahama":(31.416672,131.41669),
+}
+MARINE_REQUEST_OVERRIDES={"tategami":MARINE_GRID_ALTERNATES["tategami"]}
+MARINE_GRID_TOLERANCE=.002
+MARINE_DISTANCE_LIMIT_KM=20.0
+
 PORTS={"MG":"宮崎","Z6":"細島","AB":"油津","KA":"唐津","QF":"博多","ZJ":"阿久根"}
 FEEDS={
  "marine":("https://marine-api.open-meteo.com/v1/marine",{"hourly":"wave_height,wave_period","daily":"wave_height_max","cell_selection":"sea"}),
@@ -52,14 +79,31 @@ def get(url,limit=LIMIT):
 def finite(v): return type(v) in (int,float) and math.isfinite(v)
 def expected_times(start,hourly):
     return [(start+(dt.timedelta(hours=i) if hourly else dt.timedelta(days=i))).strftime("%Y-%m-%dT%H:00" if hourly else "%Y-%m-%d") for i in range(240 if hourly else 10)]
+def distance_km(a,b):
+    lat1,lon1=map(math.radians,a);lat2,lon2=map(math.radians,b)
+    h=math.sin((lat2-lat1)/2)**2+math.cos(lat1)*math.cos(lat2)*math.sin((lon2-lon1)/2)**2
+    return 2*6371.0088*math.asin(math.sqrt(min(1,h)))
+
+def request_coordinates(kind):
+    return [MARINE_REQUEST_OVERRIDES.get(s[0],(s[1],s[2])) if kind=="marine" else (s[1],s[2]) for s in SPOTS]
+
+def validate_grid(kind,s,r):
+    require(all(finite(r.get(k)) for k in ("latitude","longitude")),"invalid "+kind+" grid number "+s[0])
+    actual=(r["latitude"],r["longitude"])
+    if kind=="marine":
+        grids=((s[3],s[4]),MARINE_GRID_ALTERNATES[s[0]])
+        require(any(max(abs(a-b) for a,b in zip(actual,g))<=MARINE_GRID_TOLERANCE for g in grids)
+                and distance_km((s[1],s[2]),actual)<=MARINE_DISTANCE_LIMIT_KM,
+                f"unreviewed marine grid {s[0]}: {actual[0]}, {actual[1]}; expected one of {grids}")
+    else:
+        require(max(abs(actual[0]-s[1]),abs(actual[1]-s[2]))<=.25,"grid "+s[0])
+
 def validate_feed(kind,records,start):
     require(isinstance(records,list) and len(records)==13,"location count")
     vars=FEEDS[kind][1]
     for i,(s,r) in enumerate(zip(SPOTS,records)):
         require(r.get("location_id",0)==i and r.get("utc_offset_seconds")==32400,"location/timezone")
-        lat,lon=(s[3],s[4]) if kind=="marine" else (s[1],s[2])
-        tol=.01 if kind=="marine" else .25
-        require(all(finite(r.get(k)) for k in ("latitude","longitude")) and max(abs(r["latitude"]-lat),abs(r["longitude"]-lon))<=tol,"grid "+s[0])
+        validate_grid(kind,s,r)
         for group in ("hourly","daily"):
             sec=r[group]; times=expected_times(start,group=="hourly"); n=len(times)
             require(sec["time"][:n]==times,"dates "+s[0])
@@ -75,8 +119,14 @@ def validate_feed(kind,records,start):
     return records
 def fetch(kind,start):
     endpoint,params=FEEDS[kind]
-    query={**params,"timezone":"Asia/Tokyo","forecast_days":10,"latitude":",".join(str(s[1]) for s in SPOTS),"longitude":",".join(str(s[2]) for s in SPOTS)}
-    return validate_feed(kind,json.loads(get(endpoint+"?"+urlencode(query))),start)
+    coords=request_coordinates(kind)
+    query={**params,"timezone":"Asia/Tokyo","forecast_days":10,"latitude":",".join(str(c[0]) for c in coords),"longitude":",".join(str(c[1]) for c in coords)}
+    records=validate_feed(kind,json.loads(get(endpoint+"?"+urlencode(query))),start)
+    if kind=="marine":
+        for s,request,record in zip(SPOTS,coords,records):
+            actual=(record["latitude"],record["longitude"])
+            print(f"Verified marine grid {s[0]}: requested {request}, returned {actual}, {distance_km((s[1],s[2]),actual):.2f} km from spot",flush=True)
+    return records
 def daily_rows(marine,weather):
     rows=[]
     for i,date in enumerate(marine["daily"]["time"]):
@@ -211,6 +261,22 @@ def self_test():
                 row[group]={"time":times,**{k:[1]*len(times) for k in FEEDS[kind][1][group].split(",")}}
             records.append(row)
         return records
+    # Both complete provider grid generations are accepted, without relaxing
+    # unrelated-location, date, shape, numerical or timezone checks.
+    assert set(MARINE_GRID_ALTERNATES)==IDS
+    assert request_coordinates("weather")==[(s[1],s[2]) for s in SPOTS]
+    assert {s[0]:c for s,c in zip(SPOTS,request_coordinates("marine")) if c!=(s[1],s[2])}==MARINE_REQUEST_OVERRIDES
+    new=fixture("marine")
+    for spot,row in zip(SPOTS,new):
+        row["latitude"],row["longitude"]=MARINE_GRID_ALTERNATES[spot[0]]
+    assert len(validate_feed("marine",new,start))==len(SPOTS)
+    # The rejected inland response is the exact 12/28 incident for Tategami.
+    for id,coords in (("tategami",(33.5,129.91669)),("kizakihama",(31.833336,131.60)),("okuragahama",MARINE_GRID_ALTERNATES["kanegahama"])):
+        bad=fixture("marine");i=next(i for i,spot in enumerate(SPOTS) if spot[0]==id)
+        bad[i]["latitude"],bad[i]["longitude"]=coords
+        try:validate_feed("marine",bad,start)
+        except ValueError:pass
+        else:raise AssertionError("unreviewed grid accepted")
     m=validate_feed("marine",fixture("marine"),start)[0];w=validate_feed("weather",fixture("weather"),start)[0]
     m["hourly"]["wave_height"][5]=.4;m["hourly"]["wave_height"][17]=2;m["hourly"]["wave_height"][18]=9
     assert daily_rows(m,w)[0]["wave_min"]==.4 and daily_rows(m,w)[0]["wave_max"]==2
@@ -224,7 +290,7 @@ def self_test():
     try:validate_feed("marine",r,start)
     except ValueError:pass
     else:raise AssertionError("wrong date accepted")
-    print("PASS offline checks: 13 spots, date, grid, timezone, daily aggregation and missing data")
+    print("PASS offline checks: 13 spots, legacy/current sea grids, rejected inland/wrong grids, date, timezone, daily aggregation and missing data")
 if __name__=="__main__":
     try:
         mode=sys.argv[1]

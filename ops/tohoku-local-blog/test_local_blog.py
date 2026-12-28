@@ -293,19 +293,26 @@ def test_prompt():
     ok(len(body["contents"][0]["parts"]) == 1 and body["service_tier"] == "flex", "text only, Flex tier")
 
 
-def test_daily_image():
-    a, b, c = (sample(date=f"2026-12-{d}", slug=s) for d, s in ((14, "today-post"), (15, "next-post"), (16, "later-post")))
-    posts = {p["_id"]: p for p in (a, b, c)}
+def test_save_image():
+    """The writer's own free picture: converted and checked, no API call and no ledger entry."""
+    try:
+        from PIL import Image
+    except ImportError:
+        print("SKIP save image test: Pillow is not installed")
+        return
+    p = sample()
+    posts = {p["_id"]: p}
     with tempfile.TemporaryDirectory() as tmp:
-        images = Path(tmp)
-        got, _ = image.reserve_daily(posts, images, "2026-12-14")
-        ok(got == [a["_id"], b["_id"]], "only today's and tomorrow's posts get an automatic image")
-        ok(image.reserve_daily(posts, images, "2026-12-14")[0] == [], "the hourly run never pays for the same post again")
-        renamed = sample(date="2026-12-15", slug="another-slug")
-        ok(image.reserve_daily({renamed["_id"]: renamed}, images, "2026-12-14")[0] == [], "one paid image per date, even under a new slug")
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / f'{a["_id"]}.webp').write_bytes(b"x")
-        ok(image.reserve_daily({a["_id"]: a}, Path(tmp), "2026-12-14")[0] == [], "a post that has an image is left alone")
+        src, images = Path(tmp) / "in.jpg", Path(tmp) / "images"
+        Image.effect_noise((1344, 756), 60).convert("RGB").save(src, "JPEG")
+        ok(image.save(posts, p["_id"], src, images) == "ok" and image.valid_file(images / f'{p["_id"]}.webp'), "a 16:9 JPEG becomes the post's WebP")
+        ok(not (images / "ledger.json").exists(), "saving a free picture touches no paid ledger")
+        ok(p["_id"] in lb.load_images([images]), "the build reads the saved picture")
+        ok(image.save(posts, "2026-12-14-unknown", src, images).startswith("failed"), "no picture without its post")
+        Image.new("RGB", (756, 1344)).save(src, "JPEG")
+        ok(image.save(posts, p["_id"], src, Path(tmp) / "other").startswith("failed"), "a portrait picture is refused")
+        src.write_text("not an image")
+        ok(image.save(posts, p["_id"], src, Path(tmp) / "other").startswith("failed"), "a broken file is refused")
 
 
 def test_image_rules():
@@ -457,6 +464,34 @@ def test_writer_and_filter_scroll():
     ok("prefers-reduced-motion" in js and "data-tlb-clone" in js, "filter scroll respects reduced motion and clones pills cleanly")
 
 
+def test_index_card_presentation_only():
+    p = sample()
+    files = build([p], "2026-12-14T13:00:00+09:00")
+    index = files["local-blog/index.html"].decode()
+    ok(index.count(lb.INDEX_CARD_STYLE) == 1, "only the index has its own list style")
+    ok('grid-template-columns:40% minmax(0,1fr)' in index and '@media(max-width:720px)' in index,
+       "mobile uses Kanto-style 40/60 horizontal cards")
+    ok('grid-template-columns:repeat(3,minmax(0,1fr))' in index, "desktop keeps three columns")
+    ok('data-tlb-list' in index and p["title"] in index and p["description"] in index,
+       "server-rendered accessible card content stays in HTML")
+    ok(f'/local-blog/{p["_id"]}/' in index and 'loading="lazy"' in index,
+       "existing article link and lazy image are preserved")
+    style = lb.INDEX_CARD_STYLE
+    try:
+        lb.INDEX_CARD_STYLE = ""
+        baseline = build([p], "2026-12-14T13:00:00+09:00")
+    finally:
+        lb.INDEX_CARD_STYLE = style
+    ok(files.keys() == baseline.keys(), "list presentation does not add/remove generated paths")
+    for path, data in files.items():
+        if path == "local-blog/index.html":
+            ok(data.replace(style.encode(), b"") == baseline[path],
+               "the list is byte-identical apart from the scoped style")
+        else:
+            ok(data == baseline[path] and b"tlb-index-card-style" not in data,
+               f"index style leaked into {path}")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
@@ -468,7 +503,7 @@ def main():
         print("FAIL")
         print("\n".join(FAILS))
         return 1
-    print("PASS: daily image cap, config and regions, checks, week batch, 05:00 gate, site header and footer, build, related posts, asset check, publish scope and image rules")
+    print("PASS: saved images, config and regions, checks, week batch, 05:00 gate, site header and footer, build, related posts, asset check, publish scope and image rules")
     return 0
 
 

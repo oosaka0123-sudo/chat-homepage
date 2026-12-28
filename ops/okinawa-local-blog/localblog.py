@@ -669,7 +669,7 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
     spot_links = "".join(f'<a href="/spots/{s}/">{E(SPOT_NAMES[s])}の波予報</a><a href="/guides/{s}/">{E(SPOT_NAMES[s])}のサーフィンガイド</a>' for s in area["spots"])
     others = [p for p in posts if p["_id"] != post["_id"]]
     others.sort(key=lambda p: (p["area"] != post["area"], cfg["areas"][p["area"]]["region"] != area["region"], [-ord(c) for c in p["_id"]]))
-    related = "".join(_card(p, cfg, images, "h3") for p in others[:3])
+    related = "".join(_card(p, cfg, images, "h3") for p in others[:4])
     related_html = f'<section class="olb-related"><h2>ほかの地域の話題</h2><ul class="olb-list">{related}</ul></section>' if related else ""
     img = _image_url(post, images)
     body = ('<div class="olb olb-article-main">'

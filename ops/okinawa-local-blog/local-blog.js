@@ -105,7 +105,7 @@
       var rank = function (p) { return p.area === area ? 0 : p.region_slug === region ? 1 : 2; };
       var picked = posts.slice().sort(function (a, b) {
         return rank(a) - rank(b) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
-      }).slice(0, 3);
+      }).slice(0, 4);
       picked.forEach(function (p) { var c = card(p, "h3"); if (c) list.appendChild(c); });
     }).catch(function () {});
   }

@@ -134,6 +134,25 @@ def run():
     new, _ = s.patch(rel, live, p)
     assert s.strip(rel, new.decode()) == live.decode()
 
+    # LINE float's pinned CSS references the share toggle only to hide during the panel.
+    line_style = '<style id="ks-line-float-style">\n.ks-line-float{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:20;width:56px;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border:1px solid #69af23;border-radius:12px;background:#8bdd43;color:#15340a;text-decoration:none;box-shadow:0 4px 14px rgba(0,0,0,.35);font:700 10px/1.1 "Yu Gothic",sans-serif}\n.ks-line-float svg{display:block;width:30px;height:30px;flex:none;background:#166534;border-radius:8px}\n.ks-line-float:hover,.ks-line-float:focus-visible{background:#9be956;color:#15340a}\n.ks-line-float:focus-visible{outline:2px solid #fff;outline-offset:3px}\nbody:has(.menu-button[aria-expanded="true"],.ks-share-toggle[aria-expanded="true"])>.ks-line-float{display:none}\nbody:has(>.ks-line-float)>.site-footer{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}\n@media print{.ks-line-float{display:none}}\n</style>'
+    for slug in s.SLUGS:
+        spot = f"spots/{slug}/index.html"
+        fixture = page(spot).replace("</head>", line_style + "</head>").encode()
+        updated, _ = s.patch(spot, fixture, parts(spot))
+        assert line_style.encode() in updated and s.strip(spot, updated.decode()) == fixture.decode()
+        assert s.patch(spot, updated, parts(spot)) == (updated, [])
+        # No broad allowlist: reject altered styles, duplicates and stray HTML/JS.
+        for bad in (
+            fixture.replace(b"#8bdd43", b"#8bdd44"),
+            fixture.replace(line_style.encode(), line_style.encode() * 2),
+            fixture.replace(line_style.encode(), b"").replace(b"<main>", b"<main>"+line_style.encode()),
+            fixture.replace(b"<main>", b'<main><div class="ks-share-row"></div>'),
+            fixture.replace(b"<main>", b'<main><script>const x="ks-share-toggle";</script>'),
+        ):
+            rejects(s.patch, spot, bad, parts(spot))
+    rejects(s.patch, "index.html", page("index.html").replace("</head>", line_style + "</head>").encode(), parts("index.html"))
+
     # Asset gate: the live share files must be the build's own, with matching versions.
     s.assets_gate(ASSETS, dict(ASSETS), tags())
     rejects(s.assets_gate, ASSETS, {"page-share.css": None, "page-share.js": JS}, tags())

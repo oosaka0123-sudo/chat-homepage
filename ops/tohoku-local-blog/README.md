@@ -19,7 +19,7 @@ https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの�
 | 部署 | 東北KS（ここ） | 動く時 |
 |---|---|---|
 | 1. 企画部 | `localblog.py plan` — 地域の順番（`config.json` の `rotation`、4地域を交互）と曜日のカテゴリ、直近45日の題名・出典 | 土曜の準備の最初 |
-| 2. 取材・執筆部 | 毎週土曜に翌日曜〜土曜の7本を用意し、まこに1回まとめて確認（`ROUTINE.md`） | 土曜 |
+| 2. 取材・執筆部 | 書き手は Google Antigravity（2027-01-03 の公開分から。それまでは Claude）。始め方は `ANTIGRAVITY_SETUP.md`。毎週土曜に翌日曜〜土曜の7本を用意し、まこに1回まとめて確認（`ROUTINE.md`） | 土曜 |
 | 3. 画像部 | `image.py`（gemini-2.5-flash-image・Flex、記事ごとに1枚、呼ぶ前に予約、失敗時は `localblog.py` の SVG） | まこの「はい」のあと手動で起動 |
 | 4. 検査部 | `localblog.py validate`（形式・文字数・出典・URL/HTML混入・45日の重複・1日1本、`--batch` で翌週7本） | push のたび |
 | 5. 公開部 | `localblog.py build`（一覧・記事・posts.json・CSS・JS・cards.js。記事の日付の05:00 JST 前は出さない＝予約公開） | push・05:01・毎時53分・関東BEST9配信のあと |

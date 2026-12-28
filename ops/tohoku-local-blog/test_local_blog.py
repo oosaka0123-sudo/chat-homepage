@@ -293,6 +293,21 @@ def test_prompt():
     ok(len(body["contents"][0]["parts"]) == 1 and body["service_tier"] == "flex", "text only, Flex tier")
 
 
+def test_daily_image():
+    a, b, c = (sample(date=f"2026-12-{d}", slug=s) for d, s in ((14, "today-post"), (15, "next-post"), (16, "later-post")))
+    posts = {p["_id"]: p for p in (a, b, c)}
+    with tempfile.TemporaryDirectory() as tmp:
+        images = Path(tmp)
+        got, _ = image.reserve_daily(posts, images, "2026-12-14")
+        ok(got == [a["_id"], b["_id"]], "only today's and tomorrow's posts get an automatic image")
+        ok(image.reserve_daily(posts, images, "2026-12-14")[0] == [], "the hourly run never pays for the same post again")
+        renamed = sample(date="2026-12-15", slug="another-slug")
+        ok(image.reserve_daily({renamed["_id"]: renamed}, images, "2026-12-14")[0] == [], "one paid image per date, even under a new slug")
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / f'{a["_id"]}.webp').write_bytes(b"x")
+        ok(image.reserve_daily({a["_id"]: a}, Path(tmp), "2026-12-14")[0] == [], "a post that has an image is left alone")
+
+
 def test_image_rules():
     try:
         import PIL  # noqa: F401
@@ -393,7 +408,7 @@ def main():
         print("FAIL")
         print("\n".join(FAILS))
         return 1
-    print("PASS: config and regions, checks, week batch, 05:00 gate, site header and footer, build, related posts, asset check, publish scope and image rules")
+    print("PASS: daily image cap, config and regions, checks, week batch, 05:00 gate, site header and footer, build, related posts, asset check, publish scope and image rules")
     return 0
 
 

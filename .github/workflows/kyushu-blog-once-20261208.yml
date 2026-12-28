@@ -8,7 +8,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [preflight, publish]
+        options: [preflight, publish, favicon-preflight, favicon-publish]
         default: preflight
         required: true
       approved_sha:
@@ -17,6 +17,10 @@ on:
         required: true
       expected_spot_sha256:
         description: Baseline digest from read-only preflight (publish only)
+        type: string
+        required: false
+      expected_blog_sha256:
+        description: Blog HTML digest from favicon-preflight (favicon-publish only)
         type: string
         required: false
 permissions:
@@ -35,11 +39,13 @@ jobs:
       - run: |
           python3 -E ops/kyushu-blog-once-20261208/release.py test
           python3 -E ops/kyushu-blog-once-20261208/test_transaction.py
+          python3 -E ops/kyushu-blog-once-20261208/favicon.py test
       - name: Confirm reviewed main and exact mode
         if: github.event_name == 'workflow_dispatch'
         env:
           APPROVED_SHA: ${{ inputs.approved_sha }}
           EXPECTED_SPOT_SHA256: ${{ inputs.expected_spot_sha256 }}
+          EXPECTED_BLOG_SHA256: ${{ inputs.expected_blog_sha256 }}
           MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
@@ -47,19 +53,27 @@ jobs:
           test "$APPROVED_SHA" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
           case "$MODE" in
-            preflight) ;;
+            preflight|favicon-preflight) ;;
             publish) [[ "$EXPECTED_SPOT_SHA256" =~ ^[a-f0-9]{64}$ ]] ;;
+            favicon-publish) [[ "$EXPECTED_BLOG_SHA256" =~ ^[a-f0-9]{64}$ ]] ;;
             *) exit 1 ;;
           esac
-      - name: Apply or inspect approved two-file operation
+      - name: Apply or inspect approved scoped operation
         if: github.event_name == 'workflow_dispatch'
         env:
           MODE: ${{ inputs.mode }}
           EXPECTED_SPOT_SHA256: ${{ inputs.expected_spot_sha256 }}
+          EXPECTED_BLOG_SHA256: ${{ inputs.expected_blog_sha256 }}
           KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
           CONFIRM_KYUSHU: kyushu.rss7.net
-        run: python3 -E ops/kyushu-blog-once-20261208/release.py "$MODE"
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            preflight|publish) python3 -E ops/kyushu-blog-once-20261208/release.py "$MODE" ;;
+            favicon-preflight|favicon-publish) python3 -E ops/kyushu-blog-once-20261208/favicon.py "$MODE" ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
         with:

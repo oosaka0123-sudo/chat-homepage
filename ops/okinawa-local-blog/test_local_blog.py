@@ -441,6 +441,20 @@ def test_related_mobile_two_col():
     ok(".slice(0, 4)" in js, "spot/guide related block picks 4 cards")
 
 
+def test_writer_and_filter_scroll():
+    week = [sample(date=f"2026-12-{14 + i:02d}", slug=f"w-{i}") for i in range(6)]
+    out = build(week, "2026-12-20T12:00:00+09:00")
+    html_page = out['local-blog/2026-12-19-w-5/index.html'].decode()
+    ok('class="olb-writer"' in html_page and "真栄田 まどか" in html_page and '/local-blog/writer-madoka.webp' in html_page
+       and 'href="/writer/"' in html_page, "article includes writer card for Madoka Maeda")
+    ok(html_page.index('class="olb-sources"') < html_page.index('class="olb-writer"') < html_page.index('class="olb-related"'),
+       "writer card sits after sources and before related posts")
+    avatar = out.get("local-blog/writer-madoka.webp", b"")
+    ok(1000 < len(avatar) <= 30_000 and avatar[:4] == b"RIFF" and avatar[8:12] == b"WEBP", "writer avatar is a compact valid WebP")
+    js = out["local-blog/local-blog.js"].decode()
+    ok("prefers-reduced-motion" in js and "data-olb-clone" in js, "filter scroll respects reduced motion and clones pills cleanly")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

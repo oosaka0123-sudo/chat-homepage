@@ -58,7 +58,9 @@ def validate_feed(kind,records,start):
     for i,(s,r) in enumerate(zip(SPOTS,records)):
         require(r.get("location_id",0)==i and r.get("utc_offset_seconds")==32400,"location/timezone")
         lat,lon=(s[3],s[4]) if kind=="marine" else (s[1],s[2])
-        tol=.01 if kind=="marine" else .25
+        # Open-Meteo's nearest sea cell can move to a neighbouring cell (Dec 2026: 1/24 degree away),
+        # so accept the neighbouring cells but nothing further offshore.
+        tol=.1 if kind=="marine" else .25
         require(all(finite(r.get(k)) for k in ("latitude","longitude")) and max(abs(r["latitude"]-lat),abs(r["longitude"]-lon))<=tol,
                 "grid "+kind+" "+s[0]+" got "+str(r.get("latitude"))+","+str(r.get("longitude")))
         for group in ("hourly","daily"):
@@ -216,6 +218,12 @@ def self_test():
     m["hourly"]["wave_height"][5]=.4;m["hourly"]["wave_height"][17]=2;m["hourly"]["wave_height"][18]=9
     assert daily_rows(m,w)[0]["wave_min"]==.4 and daily_rows(m,w)[0]["wave_max"]==2
     m["hourly"]["wave_height"][8]=None;assert daily_rows(m,w)[0]["wave_max"] is None
+    r=fixture("marine");r[0]["latitude"]+=.041670;r[0]["longitude"]-=.041680
+    validate_feed("marine",r,start)
+    r=fixture("marine");r[0]["longitude"]+=.2
+    try: validate_feed("marine",r,start)
+    except ValueError: pass
+    else: raise AssertionError("far sea cell accepted")
     for kind,key,value in [("marine","location_id",9),("weather","utc_offset_seconds",0),("marine","latitude",0)]:
         r=fixture(kind);r[0][key]=value
         try: validate_feed(kind,r,start)
@@ -225,7 +233,7 @@ def self_test():
     try:validate_feed("marine",r,start)
     except ValueError:pass
     else:raise AssertionError("wrong date accepted")
-    print("PASS offline checks: 13 spots, date, grid, timezone, daily aggregation and missing data")
+    print("PASS offline checks: 13 spots, date, grid (neighbouring sea cell ok, far cell rejected), timezone, daily aggregation and missing data")
 if __name__=="__main__":
     try:
         mode=sys.argv[1]

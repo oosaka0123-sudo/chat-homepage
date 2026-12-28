@@ -404,6 +404,34 @@ def test_search_sitemap():
             pass
 
 
+def test_index_card_presentation_only():
+    p = sample()
+    files = build([p], "2026-12-14T13:00:00+09:00")
+    index = files["local-blog/index.html"].decode()
+    ok(index.count(lb.INDEX_CARD_STYLE) == 1, "only the index has its own list style")
+    ok('grid-template-columns:40% minmax(0,1fr)' in index and '@media(max-width:720px)' in index,
+       "mobile uses Kanto-style 40/60 horizontal cards")
+    ok('grid-template-columns:repeat(3,minmax(0,1fr))' in index, "desktop keeps three columns")
+    ok('data-tlb-list' in index and p["title"] in index and p["description"] in index,
+       "server-rendered accessible card content stays in HTML")
+    ok(f'/local-blog/{p["_id"]}/' in index and 'loading="lazy"' in index,
+       "existing article link and lazy image are preserved")
+    style = lb.INDEX_CARD_STYLE
+    try:
+        lb.INDEX_CARD_STYLE = ""
+        baseline = build([p], "2026-12-14T13:00:00+09:00")
+    finally:
+        lb.INDEX_CARD_STYLE = style
+    ok(files.keys() == baseline.keys(), "list presentation does not add/remove generated paths")
+    for path, data in files.items():
+        if path == "local-blog/index.html":
+            ok(data.replace(style.encode(), b"") == baseline[path],
+               "the list is byte-identical apart from the scoped style")
+        else:
+            ok(data == baseline[path] and b"tlb-index-card-style" not in data,
+               f"index style leaked into {path}")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -653,6 +653,19 @@ def _render_map(post: dict, maps_key: str) -> str:
     return f'<div class="olb-map">{iframe}{btn}</div>'
 
 
+def _writer() -> str:
+    return ('<aside class="olb-writer" aria-labelledby="olb-writer-name">'
+            '<a class="olb-writer-avatar" href="/writer/" aria-label="真栄田まどかのプロフィール">'
+            '<img src="/local-blog/writer-madoka.webp" width="240" height="240" alt="真栄田まどかのプロフィール画像" loading="lazy" decoding="async"></a>'
+            '<div class="olb-writer-copy">'
+            '<p class="olb-writer-label">この記事のライター</p>'
+            '<h2 id="olb-writer-name"><a href="/writer/">真栄田 まどか</a><span lang="en">MADOKA MAEDA</span></h2>'
+            '<p class="olb-writer-role">沖縄サーファーOS ライター・モデル</p>'
+            '<p class="olb-writer-bio">沖縄生まれ、沖縄育ち。海のある暮らしを楽しみながら、沖縄の魅力を全国へ届ける29歳。地元目線のリアルな沖縄を発信しています。</p>'
+            '<a class="olb-writer-more" href="/writer/">プロフィールを見る →</a>'
+            '</div></aside>')
+
+
 def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, bytes], version: str, shell: dict,
                 maps_key: str = "") -> str:
     area = cfg["areas"][post["area"]]
@@ -682,7 +695,7 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
             '<aside class="olb-note">日時・料金・駐車場などは変わることがあります。お出かけ前に下の出典（公式情報）で最新の案内を確認してください。</aside>'
             f'<section class="olb-sources"><h2>出典</h2><ol>{sources}</ol></section>'
             + (f'<nav class="olb-spot-links" aria-label="この地域のポイント">{spot_links}</nav>' if spot_links else "") +
-            "</article>" + _share() + related_html +
+            "</article>" + _writer() + _share() + related_html +
             '<p class="olb-back"><a href="/local-blog/">地域ブログの一覧へ →</a></p></div>')
     og_image = cfg["site"] + img if img.endswith(".webp") else ""
     return _page(cfg, shell, f'{post["title"]}｜沖縄の地域ブログ｜沖縄サーファーOS', post["description"],
@@ -721,6 +734,7 @@ def build(posts: dict[str, dict], cfg: dict, images: dict[str, bytes], now: dt.d
     files: dict[str, bytes] = {
         "local-blog/local-blog.css": css,
         "local-blog/local-blog.js": js,
+        "local-blog/writer-madoka.webp": (HERE / "writer-madoka.webp").read_bytes(),
         "local-blog/posts.json": index_json(ordered, cfg, img),
         "local-blog/index.html": render_index(ordered, cfg, img, version, shell).encode("utf-8"),
         "local-blog/sitemap.xml": sitemap_xml(ordered, cfg),

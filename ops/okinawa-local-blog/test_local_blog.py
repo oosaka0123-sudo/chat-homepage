@@ -427,6 +427,20 @@ def test_place_and_aerial_map():
        "map block placed directly after facts and before body sections")
 
 
+def test_related_mobile_two_col():
+    week = [sample(date=f"2026-12-{14 + i:02d}", slug=f"rel-{i}") for i in range(6)]
+    out = build(week, "2026-12-20T12:00:00+09:00")
+    html_page = out['local-blog/2026-12-19-rel-5/index.html'].decode()
+    rel = html_page.split('class="olb-related"', 1)[1].split("</section>", 1)[0]
+    ok(rel.count('class="olb-item"') == 4, "related section renders 4 cards for a 2x2 grid")
+    css = out["local-blog/local-blog.css"].decode()
+    js = out["local-blog/local-blog.js"].decode()
+    ok("grid-template-columns:repeat(2,minmax(0,1fr))" in css, "related grid uses 2 columns")
+    ok(".olb-related .olb-meta,.olb-related .olb-desc,.olb-block .olb-meta,.olb-block .olb-desc{display:none}" in css,
+       "mobile related cards hide meta and description to show titles only")
+    ok(".slice(0, 4)" in js, "spot/guide related block picks 4 cards")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

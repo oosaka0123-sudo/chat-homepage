@@ -240,7 +240,7 @@ def test_every_area_svg():
 def test_asset_check():
     files = build([sample()], "2026-12-14T12:00:00+09:00")
     live = {"styles.css", "ts-scroll-motion.css", "ts-scroll-motion.js", "ts-app-manifest.json", "ts-app-180.png", "ts-favicon.svg",
-            "index.html", "spots/index.html", "guides/index.html", "ts-install.html"}
+            "index.html", "spots/index.html", "guides/index.html", "profile/index.html", "ts-install.html"}
     live |= {f"spots/{s}/index.html" for s, _ in lb.SPOTS} | {f"guides/{s}/index.html" for s, _ in lb.SPOTS}
     ok(publish.missing_refs(files, files, lambda p: p in live) == {}, "every reference is live or uploaded: "
        + ", ".join(publish.missing_refs(files, files, lambda p: p in live)))
@@ -402,6 +402,66 @@ def test_search_sitemap():
             ok(False, "a page that is not search-visible must be refused")
         except publish.Stop:
             pass
+
+
+def test_place_and_aerial_map():
+    p_plain = sample()
+    out_plain = lb.build({p_plain["_id"]: p_plain}, CFG, {}, now=dt.datetime.fromisoformat("2026-12-14T05:00:00+09:00"), log=lambda m: None, shell=SHELL, maps_key="AIzaSyDummyKeyForUnitTest1234567890")
+    html_plain = out_plain[f'local-blog/{p_plain["_id"]}/index.html'].decode()
+    ok('class="tlb-map"' not in html_plain and "<iframe" not in html_plain, "post without place hides map block")
+
+    p_place = sample(place={"name": "道の駅よつくら港", "query": "道の駅よつくら港 福島県いわき市四倉町五丁目218-1"})
+    ok(lb.validate_post(p_place, CFG) == [], "valid place accepted")
+    for bad_place in (
+        {"name": "道の駅よつくら港"},
+        {"name": "", "query": "いわき市"},
+        {"name": "道の駅よつくら港", "query": "いわき市", "zoom": 99},
+        {"name": "道の駅よつくら港", "query": "https://example.com"},
+    ):
+        ok(bool(lb.validate_post(sample(place=bad_place), CFG)), f"bad place rejected: {bad_place}")
+
+    out_nokey = lb.build({p_place["_id"]: p_place}, CFG, {}, now=dt.datetime.fromisoformat("2026-12-14T05:00:00+09:00"), log=lambda m: None, shell=SHELL, maps_key="")
+    html_nokey = out_nokey[f'local-blog/{p_place["_id"]}/index.html'].decode()
+    ok('class="tlb-map-go"' in html_nokey and "道の駅よつくら港へ行く" in html_nokey and "<iframe" not in html_nokey,
+       "place without maps key shows button only")
+
+    dummy_key = "AIzaSyDummyKeyForUnitTest1234567890"
+    out_key = lb.build({p_place["_id"]: p_place}, CFG, {}, now=dt.datetime.fromisoformat("2026-12-14T05:00:00+09:00"), log=lambda m: None, shell=SHELL, maps_key=dummy_key)
+    html_key = out_key[f'local-blog/{p_place["_id"]}/index.html'].decode()
+    ok("<iframe" in html_key and "https://www.google.com/maps/embed/v1/place" in html_key, "maps embed place iframe emitted")
+    ok("maptype=satellite" in html_key and "zoom=18" in html_key and "language=ja" in html_key and "region=JP" in html_key and "solution_id" not in html_key,
+       "satellite zoom=18 locale set and unsupported solution_id omitted")
+    ok('referrerpolicy="strict-origin-when-cross-origin"' in html_key and "allowfullscreen" in html_key,
+       "referrerpolicy and allowfullscreen set")
+    ok('class="tlb-map-go"' in html_key and "道の駅よつくら港へ行く" in html_key, "go button present alongside iframe")
+    ok(html_key.index('class="tlb-facts"') < html_key.index('class="tlb-map"') < html_key.index("<section><h2>"),
+       "map block placed directly after facts and before body sections")
+
+
+def test_related_mobile_two_col():
+    week = [sample(date=f"2026-12-{14 + i:02d}", slug=f"rel-{i}") for i in range(6)]
+    out = build(week, "2026-12-20T12:00:00+09:00")
+    html_page = out['local-blog/2026-12-19-rel-5/index.html'].decode()
+    rel = html_page.split('class="tlb-related"', 1)[1].split("</section>", 1)[0]
+    ok(rel.count('class="tlb-item"') == 4, "related section renders 4 cards for a 2x2 grid")
+    css = out["local-blog/local-blog.css"].decode()
+    ok("grid-template-columns:repeat(2,minmax(0,1fr))" in css, "related grid uses 2 columns")
+    ok(".tlb-related .tlb-meta,.tlb-related .tlb-desc,.tlb-block .tlb-meta,.tlb-block .tlb-desc{display:none}" in css,
+       "mobile related cards hide meta and description to show titles only")
+
+
+def test_writer_and_filter_scroll():
+    week = [sample(date=f"2026-12-{14 + i:02d}", slug=f"w-{i}") for i in range(6)]
+    out = build(week, "2026-12-20T12:00:00+09:00")
+    html_page = out['local-blog/2026-12-19-w-5/index.html'].decode()
+    ok('class="tlb-writer"' in html_page and "佐藤 雪乃" in html_page and '/local-blog/writer-yukino.webp' in html_page
+       and 'href="/profile/"' in html_page, "article includes writer card for Yukino Sato")
+    ok(html_page.index('class="tlb-sources"') < html_page.index('class="tlb-writer"') < html_page.index('class="tlb-related"'),
+       "writer card sits after sources and before related posts")
+    avatar = out.get("local-blog/writer-yukino.webp", b"")
+    ok(1000 < len(avatar) <= 30_000 and avatar[:4] == b"RIFF" and avatar[8:12] == b"WEBP", "writer avatar is a compact valid WebP")
+    js = out["local-blog/local-blog.js"].decode()
+    ok("prefers-reduced-motion" in js and "data-tlb-clone" in js, "filter scroll respects reduced motion and clones pills cleanly")
 
 
 def test_index_card_presentation_only():

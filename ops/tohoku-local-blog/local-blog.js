@@ -54,9 +54,72 @@
     var m = /[?&]region=([a-z\-]+)/.exec(location.search);
     return m ? m[1] : "";
   }
+  function setupFilterScroll(nav, origButtons, onSelect) {
+    if (!nav || !origButtons.length) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (nav.scrollWidth <= nav.clientWidth + 4) return;
+    var firstOrig = origButtons[0];
+    var clones = [];
+    origButtons.forEach(function (b) {
+      var c = b.cloneNode(true);
+      c.setAttribute("data-tlb-clone", "1");
+      c.setAttribute("aria-hidden", "true");
+      c.setAttribute("tabindex", "-1");
+      c.addEventListener("click", function (e) {
+        e.preventDefault();
+        onSelect(c.getAttribute("data-region") || "");
+      });
+      nav.appendChild(c);
+      clones.push(c);
+    });
+    var firstClone = clones[0];
+    var loopWidth = firstClone.offsetLeft - firstOrig.offsetLeft;
+    if (!(loopWidth > 0)) return;
+    var pos = nav.scrollLeft || 0;
+    var paused = false;
+    var resumeTimer = 0;
+    var lastTime = 0;
+    function pause() {
+      paused = true;
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = 0; }
+    }
+    function scheduleResume() {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(function () {
+        pos = nav.scrollLeft % loopWidth;
+        lastTime = 0;
+        paused = false;
+      }, 2500);
+    }
+    ["pointerdown", "touchstart", "mouseenter", "focusin", "wheel"].forEach(function (ev) {
+      nav.addEventListener(ev, pause, { passive: true });
+    });
+    ["pointerup", "touchend", "mouseleave", "focusout"].forEach(function (ev) {
+      nav.addEventListener(ev, scheduleResume, { passive: true });
+    });
+    if (window.requestAnimationFrame) {
+      var step = function (now) {
+        if (!paused && !document.hidden) {
+          if (!lastTime) lastTime = now;
+          var dt = Math.min((now - lastTime) / 1000, 0.05);
+          lastTime = now;
+          pos += 22 * dt;
+          if (pos >= loopWidth) pos -= loopWidth;
+          nav.scrollLeft = pos;
+        } else {
+          lastTime = now;
+        }
+        window.requestAnimationFrame(step);
+      };
+      window.requestAnimationFrame(step);
+    }
+    return clones;
+  }
   function setupIndex(list) {
     var status = document.querySelector("[data-tlb-status]");
-    var buttons = Array.prototype.slice.call(document.querySelectorAll(".tlb-filter"));
+    var filterNav = document.querySelector(".tlb-filters");
+    var origButtons = Array.prototype.slice.call(document.querySelectorAll(".tlb-filter"));
+    var buttons = origButtons.slice();
     var current = regionFromUrl();
     function apply() {
       var shown = 0;
@@ -70,14 +133,19 @@
       });
       if (status) status.textContent = current && !shown ? "この地域の記事はまだありません。" : "";
     }
-    buttons.forEach(function (b) {
+    function selectRegion(region) {
+      current = region;
+      if (history.replaceState) history.replaceState(null, "", current ? "?region=" + current : location.pathname);
+      apply();
+    }
+    origButtons.forEach(function (b) {
       b.addEventListener("click", function (e) {
         e.preventDefault();
-        current = b.getAttribute("data-region") || "";
-        if (history.replaceState) history.replaceState(null, "", current ? "?region=" + current : location.pathname);
-        apply();
+        selectRegion(b.getAttribute("data-region") || "");
       });
     });
+    var clones = setupFilterScroll(filterNav, origButtons, selectRegion);
+    if (clones && clones.length) buttons = origButtons.concat(clones);
     apply();
     function refresh() {
       load().then(function (posts) {

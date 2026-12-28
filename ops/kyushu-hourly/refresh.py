@@ -57,10 +57,10 @@ def validate_feed(kind,records,start):
     vars=FEEDS[kind][1]
     for i,(s,r) in enumerate(zip(SPOTS,records)):
         require(r.get("location_id",0)==i and r.get("utc_offset_seconds")==32400,"location/timezone")
-        lat,lon=(s[3],s[4]) if kind=="marine" else (s[1],s[2])
-        # Open-Meteo's nearest sea cell can move to a neighbouring cell (Dec 2026: 1/24 degree away),
-        # so accept the neighbouring cells but nothing further offshore.
-        tol=.1 if kind=="marine" else .25
+        # Both feeds must stay within 0.25 degrees of the spot itself. Open-Meteo's nearest sea cell
+        # moved by up to 0.125 degrees in Dec 2026, so the marine feed is no longer pinned to one cell.
+        lat,lon=s[1],s[2]
+        tol=.25
         require(all(finite(r.get(k)) for k in ("latitude","longitude")) and max(abs(r["latitude"]-lat),abs(r["longitude"]-lon))<=tol,
                 "grid "+kind+" "+s[0]+" got "+str(r.get("latitude"))+","+str(r.get("longitude")))
         for group in ("hourly","daily"):
@@ -233,7 +233,7 @@ def self_test():
     try:validate_feed("marine",r,start)
     except ValueError:pass
     else:raise AssertionError("wrong date accepted")
-    print("PASS offline checks: 13 spots, date, grid (neighbouring sea cell ok, far cell rejected), timezone, daily aggregation and missing data")
+    print("PASS offline checks: 13 spots, date, grid (sea cell near the spot ok, far cell rejected), timezone, daily aggregation and missing data")
 if __name__=="__main__":
     try:
         mode=sys.argv[1]

@@ -25,7 +25,7 @@ jobs:
       - name: Verify pinned maintenance code, run offline checks
         run: |
           set -euo pipefail
-          test "$(git hash-object ops/kyushu-hourly/refresh.py)" = d57ef25fbbfe34b9c424fae737dc8b3371afdf6f
+          test "$(git hash-object ops/kyushu-hourly/refresh.py)" = d33a39eba1a9ad66d5ca7e82d95dcec67ade29a9
           python3 -E ops/kyushu-hourly/refresh.py test
           python3 -E ops/kyushu-hourly/freshness.py test
       - name: Check all 13 public forecasts before scheduled refresh

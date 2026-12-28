@@ -59,7 +59,8 @@ def validate_feed(kind,records,start):
         require(r.get("location_id",0)==i and r.get("utc_offset_seconds")==32400,"location/timezone")
         lat,lon=(s[3],s[4]) if kind=="marine" else (s[1],s[2])
         tol=.01 if kind=="marine" else .25
-        require(all(finite(r.get(k)) for k in ("latitude","longitude")) and max(abs(r["latitude"]-lat),abs(r["longitude"]-lon))<=tol,"grid "+s[0])
+        require(all(finite(r.get(k)) for k in ("latitude","longitude")) and max(abs(r["latitude"]-lat),abs(r["longitude"]-lon))<=tol,
+                "grid "+kind+" "+s[0]+" got "+str(r.get("latitude"))+","+str(r.get("longitude")))
         for group in ("hourly","daily"):
             sec=r[group]; times=expected_times(start,group=="hourly"); n=len(times)
             require(sec["time"][:n]==times,"dates "+s[0])

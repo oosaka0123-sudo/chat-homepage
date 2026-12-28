@@ -19,8 +19,8 @@ https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの�
 | 部署 | 東北KS（ここ） | 動く時 |
 |---|---|---|
 | 1. 企画部 | `localblog.py plan` — 地域の順番（`config.json` の `rotation`、4地域を交互）と曜日のカテゴリ、直近45日の題名・出典 | 毎日の手順の最初 |
-| 2. 取材・執筆部 | 書き手は Google Antigravity（2027-01-03 の公開分から。それまでは Claude）。始め方は `ANTIGRAVITY_SETUP.md`。翌日の記事を1本書いて push（`ROUTINE.md`） | 毎日20:00 JST |
-| 3. 画像部 | `image.py`（gemini-2.5-flash-image・Flex、記事ごとに1枚、呼ぶ前に予約、失敗時は `localblog.py` の SVG） | push と毎時の同期（1日1枚まで） |
+| 2. 取材・執筆部 | 書き手は Google Antigravity（2027-01-03 の公開分から）。Claude は使わない。始め方は `ANTIGRAVITY_SETUP.md`。翌日の記事を1本書いて push（`ROUTINE.md`） | 毎日20:00 JST |
+| 3. 画像部 | 書き手が自分の画像機能で1枚作り、`image.py save` で WebP にして記事と一緒に push（追加料金なし）。無ければ `localblog.py` の SVG | 毎日20:00 JST |
 | 4. 検査部 | `localblog.py validate`（形式・文字数・出典・URL/HTML混入・45日の重複・1日1本、`--batch` で翌週7本） | push のたび |
 | 5. 公開部 | `localblog.py build`（一覧・記事・posts.json・CSS・JS・cards.js。記事の日付の05:00 JST 前は出さない＝予約公開） | push・05:01・毎時53分・関東BEST9配信のあと |
 | 6. 本番配信部 | `publish.py`（ロリポップの `tohoku` フォルダの `local-blog/` へ、バックアップ・照合） | 同上 |
@@ -59,7 +59,7 @@ https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの�
 ## 画像（有料）
 
 gemini-2.5-flash-image・Flex（1枚およそ3円）、記事ごとに1枚。キーは chat-homepage の Actions Secrets の `GEMINI_API_KEY`（九州・沖縄と共用）。
-今日と明日の日付の記事だけを自動で選び、1つの公開日に1枚まで（月およそ90円）。同じ日付で二重に払わない。まとめて作るときは `Tohoku local blog` の手動実行に記事IDを渡す（`batch_posts`、1回7枚まで）。
+**自動では使わない。** 毎日の画像は書き手（アンチグラビティ）が作る。ここは `Tohoku local blog` を手動で実行し、記事IDを渡したとき（`batch_posts`、1回7枚まで）だけ動く。
 入力画像は送らず、記事の場所・時間帯・季節・題名と要約から新しくセミリアルの絵を描く。人・文字・ロゴは描かない。失敗したらSVGのまま。
 
 ## テスト

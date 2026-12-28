@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -44,12 +45,13 @@ WEEKDAYS = "月火水木金土日"
 ID_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)$")
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MAPS_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 FORBIDDEN_TEXT = re.compile(r"(<|>|https?:|www\.|://|\bjavascript:)", re.I)
 SCENES = ("dawn", "day", "sunset", "night")
 MOTIFS = ("lights", "food", "town", "flowers", "lanterns", "waves", "shrine")
 POST_KEYS = {"schema_version", "date", "slug", "area", "category", "title", "description", "lead",
-             "facts", "sections", "sources", "art"}
-REQUIRED_KEYS = POST_KEYS - {"facts", "art"}
+             "facts", "sections", "sources", "art", "place"}
+REQUIRED_KEYS = POST_KEYS - {"facts", "art", "place"}
 
 
 def load_config(path: Path = CONFIG_FILE) -> dict:
@@ -237,6 +239,18 @@ def validate_post(post: dict, cfg: dict) -> list[str]:
                 errors.append("art.scene must be one of: " + ", ".join(SCENES))
             if "motif" in art and art["motif"] not in MOTIFS:
                 errors.append("art.motif must be one of: " + ", ".join(MOTIFS))
+
+    place = post.get("place")
+    if place is not None:
+        if not isinstance(place, dict) or not {"name", "query"} <= set(place) or set(place) - {"name", "query", "zoom"}:
+            errors.append("place: needs name and query (optional zoom)")
+        else:
+            _text(errors, "place.name", place.get("name"), 1, 40)
+            _text(errors, "place.query", place.get("query"), 2, 120)
+            if "zoom" in place:
+                z = place["zoom"]
+                if isinstance(z, bool) or not isinstance(z, int) or not 14 <= z <= 20:
+                    errors.append("place.zoom must be an integer 14-20")
     return errors
 
 
@@ -622,12 +636,54 @@ def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version
                  cfg["site"] + "/local-blog/", body, version)
 
 
-def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, bytes], version: str, shell: dict) -> str:
+def _render_map(post: dict, maps_key: str) -> str:
+    place = post.get("place")
+    if not place:
+        return ""
+    q = urllib.parse.quote(place["query"], safe="")
+    zoom = int(place.get("zoom", 18))
+    dir_url = f"https://www.google.com/maps/dir/?api=1&destination={q}"
+    if maps_key and MAPS_KEY_RE.match(maps_key):
+        embed_url = (
+            "https://www.google.com/maps/embed/v1/place"
+            f"?key={urllib.parse.quote(maps_key, safe='')}"
+            f"&q={q}&maptype=satellite&zoom={zoom}&language=ja&region=JP"
+        )
+        iframe = (
+            f'<iframe src="{E(embed_url)}" width="100%" height="320" style="border:0" allowfullscreen '
+            f'loading="lazy" referrerpolicy="strict-origin-when-cross-origin" '
+            f'title="{E(place["name"])}の航空写真マップ"></iframe>'
+        )
+    else:
+        iframe = ""
+    btn = (
+        f'<a class="tlb-map-go" href="{E(dir_url)}" target="_blank" '
+        f'rel="nofollow noopener noreferrer">🚗 {E(place["name"])}へ行く</a>'
+    )
+    return f'<div class="tlb-map">{iframe}{btn}</div>'
+
+
+def _writer() -> str:
+    return ('<aside class="tlb-writer" aria-labelledby="tlb-writer-name">'
+            '<a class="tlb-writer-avatar" href="/profile/" aria-label="佐藤雪乃のプロフィール">'
+            '<img src="/local-blog/writer-yukino.webp" width="240" height="240" alt="佐藤雪乃のプロフィール画像" loading="lazy" decoding="async"></a>'
+            '<div class="tlb-writer-copy">'
+            '<p class="tlb-writer-label">この記事のライター</p>'
+            '<h2 id="tlb-writer-name"><a href="/profile/">佐藤 雪乃</a><span lang="en">YUKINO SATO</span></h2>'
+            '<p class="tlb-writer-role">東北サーファーTS 専属モデル・ライター</p>'
+            '<p class="tlb-writer-bio">宮城県仙台市出身、仙台新港をホームポイントにするサーフィン歴10年のローカルライター。愛車のフォレスターで東北の海を巡り、温泉・カフェ・ご当地グルメをサーファー目線でお届けします。</p>'
+            '<a class="tlb-writer-more" href="/profile/">プロフィールを見る →</a>'
+            '</div></aside>')
+
+
+def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, bytes], version: str, shell: dict,
+                maps_key: str = "") -> str:
     area = cfg["areas"][post["area"]]
     region_slug = cfg["regions"][area["region"]]
     facts = ""
     if post.get("facts"):
         facts = '<dl class="tlb-facts">' + "".join(f'<div><dt>{E(f["label"])}</dt><dd>{E(f["value"])}</dd></div>' for f in post["facts"]) + "</dl>"
+    map_html = _render_map(post, maps_key)
     lead = "".join(f"<p>{E(x)}</p>" for x in post["lead"].split("\n") if x.strip())
     sections = "".join(f'<section><h2>{E(s["heading"])}</h2>' + "".join(f"<p>{E(p)}</p>" for p in s["paragraphs"]) + "</section>" for s in post["sections"])
     sources = "".join(
@@ -647,11 +703,11 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
             f'<figure class="tlb-figure"><img src="{img}" alt="{E(area["name"])}の話題のイメージ" width="1200" height="675"></figure>'
             f'<p class="tlb-meta"><a class="tlb-tag" href="/local-blog/?region={region_slug}">#{E(area["region"])}</a>'
             f'<span class="tlb-cat">{E(cfg["categories"][post["category"]])}</span><time datetime="{post["date"]}">{E(jp_date(post["date"]))}</time></p>'
-            f'<h1>{E(post["title"])}</h1><div class="tlb-lead">{lead}</div>{facts}{sections}'
+            f'<h1>{E(post["title"])}</h1><div class="tlb-lead">{lead}</div>{facts}{map_html}{sections}'
             '<aside class="tlb-note">日時・料金・駐車場などは変わることがあります。お出かけ前に下の出典（公式情報）で最新の案内を確認してください。</aside>'
             f'<section class="tlb-sources"><h2>出典</h2><ol>{sources}</ol></section>'
             + (f'<nav class="tlb-spot-links" aria-label="この地域のポイント">{spot_links}</nav>' if spot_links else "") +
-            "</article>" + _share() +
+            "</article>" + _writer() + _share() +
             '<p class="tlb-back"><a href="/local-blog/">地域ブログの一覧へ →</a></p>' + related_html + "</div>")
     og_image = cfg["site"] + img if img.endswith(".webp") else ""
     return _page(cfg, shell, f'{post["title"]}｜東北の地域ブログ｜東北サーファーKS', post["description"],
@@ -667,10 +723,11 @@ def sitemap_xml(ordered: list[dict], cfg: dict) -> bytes:
 
 
 def build(posts: dict[str, dict], cfg: dict, images: dict[str, bytes], now: dt.datetime | None = None, log=print,
-          shell: dict | None = None) -> dict[str, bytes]:
+          shell: dict | None = None, maps_key: str | None = None) -> dict[str, bytes]:
     """All files under local-blog/ (paths relative to the site root)."""
     now = now or now_jst()
     shell = shell or load_shell(None, log)
+    key = os.environ.get("KS_GUIDE_MAPS_BROWSER_KEY", "").strip() if maps_key is None else maps_key.strip()
     css = (HERE / "local-blog.css").read_bytes()
     js = (HERE / "local-blog.js").read_bytes()
     version = asset_version(css, js)
@@ -689,13 +746,14 @@ def build(posts: dict[str, dict], cfg: dict, images: dict[str, bytes], now: dt.d
     files: dict[str, bytes] = {
         "local-blog/local-blog.css": css,
         "local-blog/local-blog.js": js,
+        "local-blog/writer-yukino.webp": (HERE / "writer-yukino.webp").read_bytes(),
         "local-blog/posts.json": index_json(ordered, cfg, img, version),
         "local-blog/cards.js": (HERE / "cards.js").read_bytes(),
         "local-blog/index.html": render_index(ordered, cfg, img, version, shell).encode("utf-8"),
         "local-blog/sitemap.xml": sitemap_xml(ordered, cfg),
     }
     for p in ordered:
-        files[f'local-blog/{p["_id"]}/index.html'] = render_post(p, ordered, cfg, img, version, shell).encode("utf-8")
+        files[f'local-blog/{p["_id"]}/index.html'] = render_post(p, ordered, cfg, img, version, shell, key).encode("utf-8")
         files[f'local-blog/{p["_id"]}/art.svg'] = art_svg(p, cfg).encode("utf-8")
         if p["_id"] in img:
             files[f'local-blog/{p["_id"]}/hero.webp'] = img[p["_id"]]

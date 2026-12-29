@@ -224,4 +224,3 @@ jobs:
         run: |
           echo "::error::A post on the content branch failed the checks and was not published. See the test job's check step."
           exit 1
-

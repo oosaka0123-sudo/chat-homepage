@@ -36,4 +36,3 @@
   "weekday_categories": {"1": "gourmet", "2": "town", "3": "event", "4": "culture", "5": "event", "6": "season", "7": "ocean"},
   "category_fallback_order": ["event", "season", "gourmet", "culture", "town", "ocean"]
 }
-

@@ -4,7 +4,8 @@ import json
 import mimetypes
 import re
 import shutil
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,urlunsplit
+from uuid import uuid4
 from urllib.request import Request,urlopen
 from playwright.sync_api import sync_playwright,expect
 from publish import SPOTS,CAUTION,check
@@ -14,8 +15,13 @@ def fixture(id,stamp,now):
     time=[d+f'T{h:02}:00' for d in dates for h in range(24)]
     fill=lambda v:[v]*240
     return dict(id=id,retrieved=stamp.isoformat(),marine=dict(latitude=33,longitude=130,daily=dict(time=dates),hourly=dict(time=time,wave_height=fill(1.1),wave_period=fill(8),wave_direction=fill(315))),weather=dict(daily=dict(time=dates),hourly=dict(time=time,wind_speed_10m=fill(4),wind_direction_10m=fill(135),weather_code=fill(0),temperature_2m=fill(10),precipitation=fill(0),precipitation_probability=fill(0))),reference_tide=None,daytime_daily=[dict(date=d,wave_min=1.1,wave_max=1.1,wind_mean=4,wind_dir=135,weather_code=0) for d in dates])
-def verify(staged=None):
+def cache_bust(url,nonce=None):
+    u=urlsplit(url)
+    return urlunsplit((u.scheme,u.netloc,u.path,u.query+('&' if u.query else '')+'ksrank='+str(nonce or uuid4().hex),''))
+
+def verify(staged=None,expected=None):
     cache={}
+    route_errors=[]
     def response(url):
         if url in cache:return cache[url]
         u=urlsplit(url);path=u.path.lstrip('/')+('index.html' if u.path.endswith('/') else '')
@@ -24,8 +30,21 @@ def verify(staged=None):
             if path.endswith('.js'):mime='application/javascript'
             value=200,mime,staged[path]
         else:
-            with urlopen(Request(url,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity','User-Agent':'KyushuRankBrowserCheck/1.0'}),timeout=25) as r:
-                value=r.status,r.headers.get('Content-Type','application/octet-stream'),r.read()
+            # The HTTPS byte verifier uses unique query keys; match that behavior
+            # for browser tests too. An intermediary can cache old canonical HTML
+            # or a missing asset despite the request's Cache-Control header.
+            fresh=cache_bust(url)
+            with urlopen(Request(fresh,headers={'Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache','Accept-Encoding':'identity','User-Agent':'KyushuRankBrowserCheck/1.0'}),timeout=25) as r:
+                actual=urlsplit(r.geturl())
+                check(r.status==200 and actual.netloc==u.netloc and actual.path==u.path,'Unexpected HTTP response for '+path)
+                mime=r.headers.get('Content-Type','application/octet-stream')
+                body=r.read()
+                if expected is not None and path in expected:
+                    check(body==expected[path],'Browser HTTPS bytes mismatch '+path)
+                    if path.endswith('.js'):check(mime.split(';')[0].strip() in ('text/javascript','application/javascript','application/ecmascript','text/ecmascript'),'Unexpected JS MIME '+path+': '+mime)
+                    if path.endswith('.css'):check(mime.split(';')[0].strip()=='text/css','Unexpected CSS MIME '+path+': '+mime)
+                    print('PASS browser received actual published bytes: '+path+' ('+mime+')',flush=True)
+                value=r.status,mime,body
         cache[url]=value
         return value
     chrome=shutil.which('google-chrome') or shutil.which('chromium')
@@ -49,16 +68,28 @@ def verify(staged=None):
                 r.abort();return
             try:
                 status,mime,body=response(r.request.url);r.fulfill(status=status,content_type=mime,body=body)
-            except Exception:r.abort()
+            except Exception as exc:
+                route_errors.append((u.path,type(exc).__name__,str(exc)[:200]))
+                r.abort()
         ctx.route('**/*',route)
         page=ctx.new_page();errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         def visit(width):
-            calls.clear();errors.clear()
+            calls.clear();errors.clear();route_errors.clear()
             page.set_viewport_size({'width':width,'height':840})
             page.goto('https://kyushu.rss7.net/',wait_until='domcontentloaded',timeout=60000)
             page.locator('#ranking').scroll_into_view_if_needed()
-            page.wait_for_function('document.querySelectorAll("[data-rank-metrics]").length===15')
+            try:
+                page.wait_for_function('document.querySelectorAll("[data-rank-metrics]").length===15')
+            except Exception:
+                print('BROWSER DIAGNOSTIC',json.dumps({
+                    'width':width,'mode':mode,
+                    'scripts':page.locator('script[src]').evaluate_all('(xs)=>xs.map(x=>x.getAttribute("src"))'),
+                    'metrics':page.locator('[data-rank-metrics]').count(),
+                    'site_cards':page.locator('[data-rank-spot]').count(),
+                    'page_errors':errors,'route_errors':route_errors,
+                },ensure_ascii=False),flush=True)
+                raise
             assert page.locator('[data-rank-primary] [data-rank-spot]').count()==13
             assert set(page.locator('[data-rank-cautions] [data-rank-spot]').evaluate_all('(xs)=>xs.map(x=>x.dataset.rankSpot)'))==CAUTION
             assert page.locator('#model-strength details').get_attribute('open') is None

@@ -78,7 +78,7 @@ def run(mode):
     def public_verify(expected):
         check(base.snapshot(expected)==expected,'Public bytes mismatch')
         print('PASS 4 exact public files over HTTPS',flush=True)
-        verify(None)
+        verify(None,expected=expected)
     with base.FTPS() as ftp:
         base.transaction(ftp,before,after,public_verify)
     print('PUBLISH OK: Kyushu homepage ranking only.',flush=True)

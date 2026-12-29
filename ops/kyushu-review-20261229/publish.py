@@ -84,6 +84,10 @@ MAP_FRAME_RE = re.compile(
 )
 TITLE_ATTR_RE = re.compile(r'\btitle="([^"]*)"')
 JSONLD_RE = re.compile(r'<script\s+type="application/ld\+json">.*?</script>', re.S | re.I)
+ASSET_BUST_VERSION = "20261229b"
+ASSET_HREF_RE = re.compile(
+    r'(href|src)="((?:\.\./|/)*assets/(?:base\.css|kyushu\.css|app\.js|ks-header-share-20261220\.css))(?:\?v=[^"]*)?"'
+)
 
 QUICK_JUMP_HTML = (
     '<nav class="ks-quick-jump" aria-label="ページ内ショートカット">'
@@ -173,7 +177,7 @@ def patch_html(rel_path: str, raw: bytes) -> bytes:
     blog_before = BLOG_BLOCK_RE.findall(text)
     check("</head>" in text, f"Missing </head> in {rel_path}")
 
-    out = text
+    out = ASSET_HREF_RE.sub(rf'\1="\2?v={ASSET_BUST_VERSION}"', text)
 
     # 1. Ensure og:site_name and JSON-LD structured data in <head> without duplicates.
     desc_match = META_DESC_RE.search(out)

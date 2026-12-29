@@ -14,7 +14,11 @@ class KyushuReviewPublishTests(unittest.TestCase):
         raw = (
             '<!doctype html><html lang="ja"><head><title>木崎浜の波情報｜九州サーファーKS</title>'
             '<meta name="description" content="木崎浜の波情報です。">'
-            '<meta property="og:title" content="木崎浜の波情報｜九州サーファーKS"></head>'
+            '<meta property="og:title" content="木崎浜の波情報｜九州サーファーKS">'
+            '<link rel="stylesheet" href="../../assets/base.css">'
+            '<link rel="stylesheet" href="../../assets/kyushu.css">'
+            '<link rel="stylesheet" href="/assets/ks-header-share-20261220.css">'
+            '<script type="module" src="../../assets/app.js?v=ks-graphs-20261214"></script></head>'
             '<body><main><section class="hero"><h1>木崎浜</h1></section>'
             '<div class="notice">長文のお知らせです。</div>'
             '<div class="forecast-shell" data-windy data-wind-url="https://embed.windy.com/embed2.html?overlay=wind" data-waves-url="https://embed.windy.com/embed2.html?overlay=waves">'
@@ -27,6 +31,10 @@ class KyushuReviewPublishTests(unittest.TestCase):
         ).encode("utf-8")
         out = pub.patch_html("spots/kizakihama/index.html", raw)
         text = out.decode("utf-8")
+        self.assertIn('href="../../assets/base.css?v=20261229b"', text)
+        self.assertIn('href="../../assets/kyushu.css?v=20261229b"', text)
+        self.assertIn('href="/assets/ks-header-share-20261220.css?v=20261229b"', text)
+        self.assertIn('src="../../assets/app.js?v=20261229b"', text)
         self.assertIn('property="og:site_name"', text)
         self.assertIn('"@type":"BreadcrumbList"', text)
         self.assertIn('class="ks-quick-jump"', text)

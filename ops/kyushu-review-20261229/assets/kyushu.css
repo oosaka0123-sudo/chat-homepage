@@ -110,7 +110,7 @@
 .ks-embed-facade{display:grid;place-items:center;min-height:220px;padding:24px 16px;background:radial-gradient(circle at 50% 40%,rgba(19,117,138,.22),rgba(8,35,49,.92))}
 .ks-embed-load{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 20px;border:1px solid #25b1cc;border-radius:999px;background:#13758a;color:#f9fcff;font:600 14px/1.3 "Yu Gothic",system-ui,sans-serif;cursor:pointer}
 .ks-embed-load:hover{background:#188ea8}
-.ks-access-frame{display:grid;place-items:center;padding:16px}
+.ks-access-frame{display:grid;place-items:center;padding:64px 16px 16px}
 .ks-access-frame .ks-embed-load{position:relative;z-index:1}
 
 /* Google Maps: satellite view and access CTA, shared by all 13 spots. */

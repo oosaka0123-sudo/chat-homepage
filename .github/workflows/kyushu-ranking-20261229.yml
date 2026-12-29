@@ -1,0 +1,71 @@
+name: Kyushu ranking reference repair
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-ranking-20261229/**', '.github/workflows/kyushu-ranking-20261229.yml']
+  push:
+    branches: [main]
+    paths: ['ops/kyushu-ranking-20261229/**', '.github/workflows/kyushu-ranking-20261229.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-ranking-pr-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Offline exact-scope checks
+        run: |
+          python -B -E ops/kyushu-ranking-20261229/test_publish.py
+          node --check ops/kyushu-ranking-20261229/assets/ks-15-surf-map-v2.js
+          node --check ops/kyushu-ranking-20261229/assets/ky-model-best15-v2.js
+      - name: Install browser test dependency
+        run: python -m pip install --quiet --disable-pip-version-check playwright==1.51.0
+      - name: Production-derived browser checks (read-only)
+        run: python -B -E ops/kyushu-ranking-20261229/publish.py plan
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install browser test dependency
+        run: python -m pip install --quiet --disable-pip-version-check playwright==1.51.0
+      - name: Publish four exact Kyushu-only files, verify, rollback on failure
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+          KSRANK_BACKUP_DIR: ${{ runner.temp }}/ksrank-backup
+        run: python -B -E ops/kyushu-ranking-20261229/publish.py publish
+      - name: Guard backup artifact before upload
+        if: always()
+        id: guard
+        run: |
+          if [ -d "$RUNNER_TEMP/ksrank-backup" ]; then
+            python scripts/backup_artifact_guard.py check-dir "$RUNNER_TEMP/ksrank-backup"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.guard.outputs.ready == 'true'
+        with:
+          name: kyushu-ranking-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/ksrank-backup
+          if-no-files-found: ignore
+          retention-days: 30

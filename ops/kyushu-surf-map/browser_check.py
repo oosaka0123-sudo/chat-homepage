@@ -11,6 +11,16 @@ const t=[...document.querySelectorAll('.ksm svg text:not(.ksm-bang)')];let overl
 return {overlap,overflow:document.documentElement.scrollWidth-innerWidth,h:Math.round(R(document.querySelector('.ksm')).height),
 values:[...document.querySelectorAll('.ksm-p')].map(e=>e.dataset.name+e.querySelector('.ksm-v').textContent).join(' '),
 rank:document.querySelector('[data-ky-status]')?.textContent.slice(0,90),bg:getComputedStyle(document.querySelector('.ksm h2')).color}}"""
+
+
+def is_url(target):
+    return lambda url: url.split("?")[0].split("#")[0] == target
+
+
+def serve(body, kind):
+    return lambda route: route.fulfill(body=body, content_type=kind + "; charset=utf-8")
+
+
 failed = False
 with sync_playwright() as p:
     browser = p.chromium.launch(channel="chrome")
@@ -23,8 +33,7 @@ with sync_playwright() as p:
             if path in (pub.HOME, pub.RANK, *pub.NEW):
                 kind = "text/html" if path == pub.HOME else "text/css" if path == pub.CSS else "text/javascript"
                 target = pub.BASE + ("" if path == pub.HOME else path)
-                page.route(lambda u, t=target: u.split("?")[0].split("#")[0] == t,
-                           lambda r, b=body, k=kind: r.fulfill(body=b, content_type=k + "; charset=utf-8"))
+                page.route(is_url(target), serve(body, kind))
         page.goto(pub.BASE)
         page.locator("#ranking").scroll_into_view_if_needed()
         page.wait_for_timeout(5000)

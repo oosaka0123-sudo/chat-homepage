@@ -66,7 +66,7 @@ def patch_page(path, raw):
     check(base.count("</head>") == 1 and base.count("<body") == 1, "Unexpected markup: " + path)
     menus = MENU_RE.findall(base)
     check(len(menus) == 1, "Menu not found once: " + path)
-    nav = re.search(r"<nav\b[^>]*>", menus[0])
+    nav = re.search(r"<nav\b[^>]*>(?:\s*<div class=\"ks-menu-top\">)?", menus[0])
     check(nav, "Menu nav not found: " + path)
     out = base.replace(menus[0], menus[0][:nav.end()] + MENU_LINK + menus[0][nav.end():], 1)
     if path == HOME:

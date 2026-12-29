@@ -50,7 +50,7 @@ async function loadFeeds(ids,read){
  return feeds;
 }
 function init(root){
- const base=root.dataset.base,read=globalThis.ksForecast??=feedCache(id=>fetchSpot(id,base)); 
+ const base=root.dataset.base,read=globalThis.ksForecast??=feedCache(id=>fetchSpot(id,base));
  const pins=[...root.querySelectorAll('[data-spot]')],ids=pins.map(p=>p.dataset.spot);
  const out=Object.fromEntries([...root.querySelectorAll('[data-ksm]')].map(e=>[e.dataset.ksm,e]));
  const days=[...root.querySelectorAll('[data-ksm-day]')];

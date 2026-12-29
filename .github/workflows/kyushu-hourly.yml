@@ -8,6 +8,12 @@ on:
     paths: ['ops/kyushu-hourly/**', '.github/workflows/kyushu-hourly.yml']
   schedule:
     - cron: '2,22,42 * * * *'
+  # Supplemental trigger after the existing hourly Kyushu blog scheduler.
+  # Never consume PR artifacts or execute code from the upstream run.
+  workflow_run:
+    workflows: ['Kyushu local blog']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,12 +35,12 @@ jobs:
           test "$(git hash-object ops/kyushu-hourly/refresh.py)" = 5fbcf65dbec849c1ff96e8d4636cb3d8e834e8b2
           python3 -E ops/kyushu-hourly/refresh.py test
           python3 -E ops/kyushu-hourly/freshness.py test
-      - name: Check all 15 public forecasts before scheduled refresh
+      - name: Check all 15 public forecasts before scheduled or supplemental refresh
         id: freshness
         run: |
           set -euo pipefail
           due=true
-          if [ "${{ github.event_name }}" = schedule ]; then
+          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = workflow_run ]; then
             due=$(python3 -E ops/kyushu-hourly/freshness.py check)
           fi
           case "$due" in true|false) ;; *) exit 1 ;; esac

@@ -16,7 +16,8 @@ export function readSpot(id,json,date,now){
  const pick=(feed,field)=>{const h=json[feed]?.hourly,i=Array.isArray(h?.time)?h.time.indexOf(date+AT):-1;return i<0||!Array.isArray(h[field])?null:h[field][i]};
  const wave=pick('marine','wave_height'),wind=pick('weather','wind_speed_10m');
  if(!valid(wave,40))return none;
- return {state:'ok',at,wave,wind:valid(wind,100)?wind:null};
+ // 色とサイズの区分は、画面に出る小数1桁の値でそろえる
+ return {state:'ok',at,wave:Math.round(wave*10)/10,wind:valid(wind,100)?wind:null};
 }
 export function summary(rows,now,pending=false){
  const ok=rows.filter(r=>r.state==='ok');
@@ -52,8 +53,8 @@ async function loadFeeds(ids,read){
 function init(root){
  const base=root.dataset.base,read=globalThis.ksForecast??=feedCache(id=>fetchSpot(id,base));
  const pins=[...root.querySelectorAll('[data-spot]')],ids=pins.map(p=>p.dataset.spot);
- const out=Object.fromEntries([...root.querySelectorAll('[data-ksm]')].map(e=>[e.dataset.ksm,e]));
- const days=[...root.querySelectorAll('[data-ksm-day]')];
+ const out=Object.fromEntries([...root.querySelectorAll('[data-smap]')].map(e=>[e.dataset.smap,e]));
+ const days=[...root.querySelectorAll('[data-smap-day]')];
  const set=(el,text)=>{if(el.textContent!==text)el.textContent=text};
  let feeds=new Map(),day=0,current=root.dataset.default,pending=true,last=0;
  function draw(){
@@ -63,7 +64,7 @@ function init(root){
   for(const p of pins){
    const r=rows.get(p.dataset.spot),ok=r.state==='ok',on=p.dataset.spot===current;
    if(ok)p.dataset.band=band(r.wave);else delete p.dataset.band;
-   set(p.querySelector('.ksm-v'),ok?r.wave.toFixed(1):'—');
+   set(p.querySelector('.smap-v'),ok?r.wave.toFixed(1):'—');
    if(on)p.setAttribute('aria-current','true');else p.removeAttribute('aria-current');
    p.setAttribute('aria-label',p.dataset.name+'（'+p.dataset.pref+'）'+(ok?' 沖合波高'+r.wave.toFixed(1)+'メートル':' 予報なし')+(p.dataset.caution?'。注意あり':''));
   }
@@ -73,7 +74,7 @@ function init(root){
   set(out.wave,ok?r.wave.toFixed(1)+' m':'—');set(out.wind,ok&&r.wind!==null?r.wind.toFixed(1)+' m/s':'—');
   set(out.caution,p.dataset.caution?'⚠ '+p.dataset.caution:'');
   out.forecast.href=base+'spots/'+current+'/';if(out.guide)out.guide.href=base+'guide/'+current+'/';
-  for(const b of days)b.setAttribute('aria-pressed',String(Number(b.dataset.ksmDay)===day));
+  for(const b of days)b.setAttribute('aria-pressed',String(Number(b.dataset.smapDay)===day));
  }
  async function refresh(){
   if(last&&Date.now()-last<10*60000){draw();return}
@@ -85,7 +86,7 @@ function init(root){
   pending=false;draw();
  }
  for(const p of pins)p.addEventListener('click',e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();current=p.dataset.spot;draw()});
- for(const b of days)b.addEventListener('click',()=>{day=Number(b.dataset.ksmDay);draw()});
+ for(const b of days)b.addEventListener('click',()=>{day=Number(b.dataset.smapDay);draw()});
  draw();
  if('IntersectionObserver' in window){const o=new IntersectionObserver(([e])=>{if(e.isIntersecting){o.disconnect();refresh()}},{rootMargin:'220px'});o.observe(root)}else refresh();
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!pending)refresh()});

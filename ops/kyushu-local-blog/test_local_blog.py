@@ -54,6 +54,8 @@ def write_posts(folder: Path, *posts):
 
 
 def test_config():
+    ok(len(lb.SPOTS)==15 and len(dict(lb.SPOTS))==15, "15 unique spots")
+    ok("nokita" in CFG["areas"]["keya"]["spots"] and "tsurikawa" in CFG["areas"]["hatsu"]["spots"], "new points assigned to existing area rotation")
     ok(set(CFG["rotation"]) == set(CFG["areas"]) - {"kyushu"}, "rotation should cover every area except the whole-Kyushu one")
     ok(len(CFG["weekday_categories"]) == 7, "seven weekday categories")
     ok(CFG["publish_hour_jst"] == 12, "publish hour is noon JST")
@@ -178,12 +180,12 @@ def test_nav_footer_and_ogp():
         ok(m_nav is not None, "header site menu present: " + path)
         if m_nav:
             hrefs = re.findall(r'href="([^"]+)"', m_nav.group(1))
-            ok(len(hrefs) == 29 and hrefs == expected_header, f"29 unified header links (with GUIDE badges) in {path}: {hrefs}")
+            ok(len(hrefs) == 33 and hrefs == expected_header, f"33 unified header links (with GUIDE badges) in {path}: {hrefs}")
         m_guide = re.search(r'<nav class="footer-spot-grid" aria-label="各ポイントのサーフガイド">(.*?)</nav>', page)
-        ok(m_guide is not None, "footer guide 13-spot grid present: " + path)
+        ok(m_guide is not None, "footer guide 15-spot grid present: " + path)
         if m_guide:
             hrefs = re.findall(r'href="([^"]+)"', m_guide.group(1))
-            ok(len(hrefs) == 13 and hrefs == expected_guide_grid, f"13 footer guide links in {path}: {hrefs}")
+            ok(len(hrefs) == 15 and hrefs == expected_guide_grid, f"15 footer guide links in {path}: {hrefs}")
         m_legal = re.search(r'<nav class="legal">(.*?)</nav>', page)
         ok(m_legal is not None, "footer legal nav present: " + path)
         if m_legal:
@@ -236,6 +238,11 @@ def test_patch_pages():
     ok("<!--ks-local-blog-cards-->" not in top.decode() and publish.MENU_LINK in top.decode(), "top page gets the link but no cards")
     guide, _ = publish.patch_page("guide/keya/index.html", raw, CFG, v)
     ok('data-area="keya"' in guide.decode(), "guide pages get cards for their area")
+    for slug,area in (("nokita","keya"),("tsurikawa","hatsu")):
+        for group in ("spots","guide"):
+            out,notes=publish.patch_page(f"{group}/{slug}/index.html",raw,CFG,v)
+            ok(not notes and f'data-area="{area}"' in out.decode() and 'data-region="fukuoka-saga"' in out.decode(), "new point card area")
+            ok(publish.strip(out.decode())==FAKE_PAGE,"new point patch reversible")
     plain = FAKE_PAGE.replace('<details class="menu"><summary>☰ メニュー</summary><nav aria-label="ポイント一覧"><a href="/guide/">サーフガイド</a><a href="/spots/kizakihama/">木崎浜</a></nav></details>', "")
     out, notes = publish.patch_page("about/index.html", plain.encode(), CFG, v)
     ok(any("menu" in n for n in notes) and publish.LEGAL_LINK in out.decode(), "a page without a menu still gets the footer link")
@@ -320,7 +327,10 @@ def test_asset_check():
 
 
 def test_publish_scope():
-    ok(len(publish.TARGETS) == 33 and len(publish.CARD_PAGES) == 27, "33 pages get links, 27 get cards")
+    ok(len(publish.TARGETS) == 37 and len(publish.CARD_PAGES) == 31, "37 pages get links, 31 get cards")
+    for slug in ("nokita","tsurikawa"):
+        for group in ("spots","guide"):
+            ok(publish.allowed_write(f"{group}/{slug}/index.html"), "new point in publisher scope")
     ok(not publish.allowed_write("blog/index.html") and not publish.allowed_write("local-blog/../x"), "writes stay inside the allowlist")
     ok(publish.allowed_write("local-blog/2026-12-12-a/index.html") and publish.allowed_write("spots/keya/index.html"), "blog files and pages may be written")
 
@@ -387,6 +397,34 @@ def test_image_rules():
             return 200, answer(fake_png(800, 800))
         res = image.generate(posts, p["_id"], images, p["date"], bad, lambda s: None)
         ok(res.startswith("failed") and len(n) == 1 and not (images / f'{p["_id"]}.webp').exists(), "an unusable 200 answer is never retried")
+
+
+def test_index_card_presentation_only():
+    p = sample()
+    files = build([p], "2026-12-12T13:00:00+09:00")
+    index = files["local-blog/index.html"].decode()
+    ok(index.count(lb.INDEX_CARD_STYLE) == 1, "only the index has its own list style")
+    ok('grid-template-columns:40% minmax(0,1fr)' in index and '@media(max-width:720px)' in index,
+       "mobile uses Kanto-style 40/60 horizontal cards")
+    ok('grid-template-columns:repeat(3,minmax(0,1fr))' in index, "desktop keeps three columns")
+    ok('data-klb-list' in index and p["title"] in index and p["description"] in index,
+       "server-rendered accessible card content stays in HTML")
+    ok(f'/local-blog/{p["_id"]}/' in index and 'loading="lazy"' in index,
+       "existing article link and lazy image are preserved")
+    style = lb.INDEX_CARD_STYLE
+    try:
+        lb.INDEX_CARD_STYLE = ""
+        baseline = build([p], "2026-12-12T13:00:00+09:00")
+    finally:
+        lb.INDEX_CARD_STYLE = style
+    ok(files.keys() == baseline.keys(), "list presentation does not add/remove generated paths")
+    for path, data in files.items():
+        if path == "local-blog/index.html":
+            ok(data.replace(style.encode(), b"") == baseline[path],
+               "the list is byte-identical apart from the scoped style")
+        else:
+            ok(data == baseline[path] and b"klb-index-card-style" not in data,
+               f"index style leaked into {path}")
 
 
 def main():

@@ -41,7 +41,7 @@ SPOTS = [
     ("kizakihama", "木崎浜"), ("okuragahama", "お倉ヶ浜"), ("keya", "芥屋"), ("aoshima", "青島"),
     ("eguchihama", "江口浜"), ("koigaura", "恋ヶ浦"), ("kanegahama", "金ヶ浜"), ("hitotsuba", "一ツ葉"),
     ("hatsu", "波津漁港"), ("ikuragahama", "伊倉ヶ浜"), ("mitoma", "三苫"), ("tategami", "立神"),
-    ("umegahama", "梅ヶ浜"),
+    ("umegahama", "梅ヶ浜"), ("nokita", "野北"), ("tsurikawa", "釣川河口"),
 ]
 SPOT_NAMES = dict(SPOTS)
 WEEKDAYS = "月火水木金土日"
@@ -471,7 +471,7 @@ SPOT_PREFS = {
     "kizakihama": "宮崎", "okuragahama": "宮崎", "keya": "福岡", "aoshima": "宮崎",
     "eguchihama": "鹿児島", "koigaura": "宮崎", "kanegahama": "宮崎", "hitotsuba": "宮崎",
     "hatsu": "福岡", "ikuragahama": "宮崎", "mitoma": "福岡", "tategami": "佐賀",
-    "umegahama": "宮崎",
+    "umegahama": "宮崎", "nokita": "福岡", "tsurikawa": "福岡",
 }
 WAVE_ICON_SVG = (
     '<svg class="ks-menu-wave" aria-hidden="true" viewBox="0 0 24 24" fill="none" '
@@ -509,15 +509,15 @@ def _menu(cfg: dict, current: str = "") -> str:
             '<span class="klb-share-toast" data-klb-header-share-status role="status" aria-live="polite" hidden></span>'
             '<details class="menu"><summary aria-label="メニューを開く" title="メニュー">'
             '<span class="klb-ham" aria-hidden="true"><span></span><span></span><span></span></span></summary>'
-            '<nav aria-label="サイトメニュー">' + top_links + '<p class="ks-menu-label">九州13ポイント</p>' + rows + "</nav></details></div></header>")
+            '<nav aria-label="サイトメニュー">' + top_links + f'<p class="ks-menu-label">九州{len(SPOTS)}ポイント</p>' + rows + "</nav></details></div></header>")
 
 
 def _footer() -> str:
     grid = "".join(f'<a href="/spots/{s}/">{n}</a>' for s, n in SPOTS)
     guide_grid = "".join(f'<a href="/guide/{s}/">{n}</a>' for s, n in SPOTS)
     return ('<footer class="site-footer">'
-            '<div class="footer-spot-nav"><strong>九州13ポイント</strong><nav class="footer-spot-grid">' + grid + '</nav></div>'
-            '<div class="footer-spot-nav"><strong>九州13ポイント サーフガイド</strong><nav class="footer-spot-grid" aria-label="各ポイントのサーフガイド">' + guide_grid + '</nav></div>'
+            f'<div class="footer-spot-nav"><strong>九州{len(SPOTS)}ポイント</strong><nav class="footer-spot-grid">' + grid + '</nav></div>'
+            f'<div class="footer-spot-nav"><strong>九州{len(SPOTS)}ポイント サーフガイド</strong><nav class="footer-spot-grid" aria-label="各ポイントのサーフガイド">' + guide_grid + '</nav></div>'
             '<nav class="legal"><a href="/guide/">サーフガイド</a><a href="/surf-magazine/">サーフィンマガジン</a>'
             '<a href="/local-blog/" data-ks-local-blog-legal>地域ブログ</a>'
             '<a href="/about/">サイト概要</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a>'
@@ -577,6 +577,30 @@ def index_json(posts: list[dict], cfg: dict, images: dict[str, bytes]) -> bytes:
     return (json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
+# Keep this index-only style out of the shared asset version. The list uses
+# Kanto's three-column desktop cards and left thumbnail (40%) on phones.
+INDEX_CARD_STYLE = """<style id="klb-index-card-style">
+[data-klb-list]{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+[data-klb-list] .klb-item{min-width:0}
+[data-klb-list] .klb-card{position:relative;border-radius:12px}
+[data-klb-list] .klb-card:hover,[data-klb-list] .klb-card:focus-visible{border-color:var(--teal-pale,#88b1b6)}
+[data-klb-list] .klb-card-body{min-width:0;padding:12px 14px 16px;gap:6px}
+[data-klb-list] .klb-meta{gap:4px 8px;font-size:11px;line-height:1.6}
+[data-klb-list] .klb-meta time{order:-1}
+[data-klb-list] .klb-tag,[data-klb-list] .klb-cat{border:1px solid rgba(136,177,182,.35);border-radius:99px;padding:0 8px}
+[data-klb-list] .klb-card-title{font-size:16px;line-height:1.5;font-weight:700;overflow-wrap:anywhere}
+[data-klb-list] .klb-desc{font-size:12px;line-height:1.7;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+@media(max-width:720px){
+  [data-klb-list]{grid-template-columns:minmax(0,1fr);gap:10px}
+  [data-klb-list] .klb-card{display:grid;grid-template-columns:40% minmax(0,1fr);min-height:96px}
+  [data-klb-list] .klb-card img{position:absolute;inset:0 auto 0 0;width:40%;height:100%;aspect-ratio:auto;object-fit:cover}
+  [data-klb-list] .klb-card-body{grid-column:2;padding:8px 10px;gap:4px}
+  [data-klb-list] .klb-card-title{font-size:14px;margin:4px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  [data-klb-list] .klb-desc{display:none}
+}
+</style>"""
+
+
 def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version: str) -> str:
     used = []
     for p in posts:
@@ -593,7 +617,7 @@ def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version
     body = ('<main class="klb">'
             '<nav class="klb-crumbs" aria-label="現在地"><a href="/">九州の波情報</a> › <span>地域ブログ</span></nav>'
             '<section class="klb-hero"><p class="klb-kicker">KYUSHU SURFER KS · LOCAL</p><h1>九州の地域ブログ</h1>'
-            '<p>九州13ポイントのまわりの、イベント・グルメ・街の話題・季節の見どころを毎日1本お届けします。波情報ではなく、海上がりに寄れる地域の話題です。</p></section>'
+            f'<p>九州{len(SPOTS)}ポイントのまわりの、イベント・グルメ・街の話題・季節の見どころを毎日1本お届けします。波情報ではなく、海上がりに寄れる地域の話題です。</p></section>'
             '<nav class="klb-filters" aria-label="地域で絞り込む">' + buttons + "</nav>"
             '<p class="klb-status" data-klb-status role="status" aria-live="polite"></p>'
             f'<ul class="klb-list" data-klb-list data-ids="{E(ids)}">' + cards + "</ul>" + empty +
@@ -607,9 +631,12 @@ def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version
             break
     if not og_image and posts:
         og_image = cfg["site"] + _image_url(posts[0], images)
-    return _page(cfg, "九州の地域ブログ｜イベント・グルメ・季節の話題｜九州サーファーKS",
-                 "木崎浜・青島・芥屋など九州13ポイントのまわりの地域の話題。イベント、グルメ、街のニュース、季節の見どころを毎日1本。",
+    page = _page(cfg, "九州の地域ブログ｜イベント・グルメ・季節の話題｜九州サーファーKS",
+                 f"木崎浜・青島・芥屋など九州{len(SPOTS)}ポイントのまわりの地域の話題。イベント、グルメ、街のニュース、季節の見どころを毎日1本。",
                  cfg["site"] + "/local-blog/", body, version, og_image)
+
+    # Inject only on this list page; generated articles and shared assets remain byte-identical.
+    return page.replace("</head>", INDEX_CARD_STYLE + "</head>", 1)
 
 
 def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, bytes], version: str) -> str:

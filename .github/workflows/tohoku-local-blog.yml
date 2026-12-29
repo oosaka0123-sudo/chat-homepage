@@ -1,7 +1,7 @@
 # 東北サーファーKS 地域ブログ（https://tohoku.rss7.net/local-blog/）
-# 部署: 1企画・4検査・5公開は localblog.py、3画像は image.py（Gemini、毎週まこの「はい」のあと手動で最大7枚）、
-# 6本番配信は publish.py。2取材・執筆は毎週土曜のルーティン（Claude）が翌週7本の記事JSONを用意し、
-# まこの「はい」のあと専用ブランチ tohoku-local-blog に push する。その push で content-branch のワークフローが
+# 部署: 1企画・4検査・5公開は localblog.py、6本番配信は publish.py。
+# 2取材・執筆と3画像は毎日の書き手（アンチグラビティ、ROUTINE.md）が翌日の記事JSON1本と画像1枚を作り、
+# 専用ブランチ tohoku-local-blog に push する。人の確認は待たない。その push で content-branch のワークフローが
 # このワークフローを main で起動する。記事は日付の日本時間05:00まで出さない（予約公開）。
 # 書くのは /local-blog/ 以下だけ。東北サイトの既存ページ（メニュー・フッターの「地域ブログ」、地点・ガイドページの
 # 「関連記事」欄）は東北のリポジトリ側にあり、東北の配信（Tohoku CMS daily / forecast refresh）には触れない。
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       batch_posts:
-        description: 'まこが週の確認で「はい」と答えた記事ID（カンマ区切り、最大7）。画像を1枚ずつ作る（有料、1枚約3円）。空なら画像なし'
+        description: '画像をまとめて作る記事ID（カンマ区切り、最大7、1枚約3円）。空なら作らない（毎日の画像は書き手が作る）'
         required: false
         default: ''
         type: string
@@ -138,7 +138,7 @@ jobs:
         with:
           ref: tohoku-local-blog
           path: blog-branch
-      - name: 3. 画像部 — reserve one image per approved post before any paid call
+      - name: 3. 画像部 — reserve one image per post before any paid call
         if: steps.key.outputs.ready == 'true'
         id: reserve
         env:
@@ -224,6 +224,8 @@ jobs:
           curl --fail --silent --show-error --proto '=https' --max-time 20 -H 'Cache-Control: no-cache' \
             "https://tohoku.rss7.net/spots/?tlb=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/shell.html" || rm -f "$RUNNER_TEMP/shell.html"
       - name: 5. 公開部 — build
+        env:
+          KS_GUIDE_MAPS_BROWSER_KEY: ${{ secrets.KS_GUIDE_MAPS_BROWSER_KEY }}
         run: |
           set -euo pipefail
           shell=()

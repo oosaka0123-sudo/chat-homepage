@@ -1,0 +1,36 @@
+/* サーフマップ。色はサイトの変数を使い、ほかの部品に影響しないよう .ksm 内に限定する。 */
+.ksm{--b0:#a9c8d4;--b1:#4fd0e0;--b2:#ffd166;--b3:#ff7a61;--sub:#a9c8d4;max-width:var(--max);margin:0 auto;padding:22px 10px 10px;font-family:system-ui,sans-serif;color:var(--text);scroll-margin-top:var(--header-h)}
+.ksm h2{margin:0 0 12px}.ksm p{margin:0}
+.ksm-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.ksm-tabs button{min-height:44px;border-radius:8px;border:1px solid var(--line2);background:transparent;color:var(--text);font:500 15px system-ui,sans-serif;cursor:pointer}
+.ksm-tabs button[aria-pressed=true]{background:#13758a;border-color:#25b1cc}
+.ksm .ksm-status{margin-bottom:8px;min-height:22px;font-size:13px;line-height:22px;color:var(--sub)}
+.ksm-status[data-kind=late]{color:var(--b2)!important}.ksm-status[data-kind=bad]{color:#ff9a86!important}
+.ksm-body{display:grid;gap:10px}
+.ksm svg{display:block;width:100%;height:auto;max-width:520px;margin:auto}
+.ksm-land{fill:#1b4a5a}.ksm-border{fill:none;stroke:var(--bg)}
+.ksm-p{cursor:pointer;outline:none;text-decoration:none;-webkit-tap-highlight-color:transparent;--c:var(--bg);--s:var(--sub);--t:var(--sub)}
+.ksm-p[data-band]{--s:var(--bg)}
+.ksm-p[data-band="0"]{--c:var(--b0);--t:var(--b0)}.ksm-p[data-band="1"]{--c:var(--b1);--t:var(--b1)}.ksm-p[data-band="2"]{--c:var(--b2);--t:var(--b2)}.ksm-p[data-band="3"]{--c:var(--b3);--t:var(--b3)}
+.ksm-p line{stroke:#8fb5c4;stroke-width:.8;opacity:.55}.ksm-dot{fill:var(--c);stroke:var(--s)}
+.ksm-ring{fill:none;stroke:#fff;stroke-width:1.3;stroke-dasharray:3 2}.ksm-tri{fill:#fff;stroke:#fff;stroke-width:1.5;stroke-linejoin:round}.ksm-bang{fill:var(--bg);font-size:10px;font-weight:700;text-anchor:middle}
+.ksm-chip{fill:var(--panel);stroke:#41616f}.ksm-hit{fill:transparent}
+.ksm-n{fill:var(--text);font-size:13px}.ksm-v{fill:var(--t);font-size:12px;font-weight:600;text-anchor:end}
+.ksm-l{fill:#9dbfcc;font-size:11px;text-anchor:middle}
+.ksm-p[aria-current] .ksm-chip,.ksm-p:focus-visible .ksm-chip{fill:#123e50;stroke:var(--text);stroke-width:1.8}.ksm-p:focus-visible .ksm-chip{stroke-width:3}
+.ksm-p[aria-current] line{stroke:var(--text);stroke-width:1.5;opacity:1}
+.ksm-scale{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;font-size:12px;color:var(--sub);margin-top:2px}
+.ksm-scale i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+.ksm-scale [data-band="0"]{background:var(--b0)}.ksm-scale [data-band="1"]{background:var(--b1)}.ksm-scale [data-band="2"]{background:var(--b2)}.ksm-scale [data-band="3"]{background:var(--b3)}
+.ksm .ksm-src{margin-top:8px;font-size:11px;line-height:1.7;color:var(--sub);text-align:center}.ksm-src a{color:inherit}
+.ksm-card{border:1px solid var(--line2);border-radius:12px;background:var(--panel);padding:14px;align-self:center}
+.ksm-head{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}.ksm-head b{font-size:21px;font-weight:600}.ksm-head span{font-size:13px;color:var(--sub)}.ksm-head span:last-child{margin-left:auto}
+.ksm-cells{display:grid;grid-template-columns:1.45fr 1fr 1fr;gap:8px}
+.ksm-cells div{background:#123e50;border-radius:10px;padding:12px 8px}.ksm-cells small{display:block;font-size:12px;line-height:1.5;color:var(--sub)}.ksm-cells strong{display:block;font-size:clamp(14px,4.1vw,17px);line-height:1.5;margin-top:4px;white-space:nowrap;font-weight:600}
+.ksm .ksm-warn{font-size:13px;line-height:21px;min-height:21px;margin-top:8px;color:#fff}
+.ksm .ksm-note{font-size:12px;line-height:1.6;color:var(--sub);margin:4px 0 10px}
+.ksm-go{display:flex;gap:8px}.ksm-go a{flex:1;display:flex;align-items:center;justify-content:center;min-height:46px;border:1px solid var(--wave);border-radius:8px;color:var(--text);font-size:15px;text-decoration:none}.ksm-go a:first-child{background:var(--wave);color:var(--bg);font-weight:600}
+.ksm-go a:focus-visible,.ksm-tabs button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media(max-width:480px){.ksm .ksm-warn{min-height:42px}}
+@media(max-width:359px){.ksm-n{font-size:14.5px}.ksm-v{font-size:13.5px}.ksm-cells{grid-template-columns:1fr 1fr}.ksm-cells div:first-child{grid-column:1/-1}}
+@media(min-width:800px){.ksm-body{grid-template-columns:minmax(0,520px) minmax(0,1fr)}.ksm-cells strong{font-size:17px}}

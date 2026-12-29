@@ -8,6 +8,12 @@ on:
     paths: ['ops/kyushu-hourly/**', '.github/workflows/kyushu-hourly.yml']
   schedule:
     - cron: '2,22,42 * * * *'
+  # Supplemental trigger after the existing hourly Kyushu blog scheduler.
+  # Never consume PR artifacts or execute code from the upstream run.
+  workflow_run:
+    workflows: ['Kyushu local blog']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,20 +32,20 @@ jobs:
       - name: Verify pinned maintenance code, run offline checks
         run: |
           set -euo pipefail
-          test "$(git hash-object ops/kyushu-hourly/refresh.py)" = 1170014c4af9c325dec420941e5bc2619cf8154a
+          test "$(git hash-object ops/kyushu-hourly/refresh.py)" = 5fbcf65dbec849c1ff96e8d4636cb3d8e834e8b2
           python3 -E ops/kyushu-hourly/refresh.py test
           python3 -E ops/kyushu-hourly/freshness.py test
-      - name: Check all 13 public forecasts before scheduled refresh
+      - name: Check all 15 public forecasts before scheduled or supplemental refresh
         id: freshness
         run: |
           set -euo pipefail
           due=true
-          if [ "${{ github.event_name }}" = schedule ]; then
+          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = workflow_run ]; then
             due=$(python3 -E ops/kyushu-hourly/freshness.py check)
           fi
           case "$due" in true|false) ;; *) exit 1 ;; esac
           echo "due=$due" >> "$GITHUB_OUTPUT"
-          if [ "$due" = false ]; then echo 'All 13 forecasts are current and less than 45 minutes old; no publication needed.'; fi
+          if [ "$due" = false ]; then echo 'All 15 forecasts are current and less than 45 minutes old; no publication needed.'; fi
       - name: Fetch and validate actual current JST forecast batch
         if: steps.freshness.outputs.due == 'true'
         id: prepare
@@ -54,7 +61,7 @@ jobs:
             if [ "$attempt" = 1 ]; then sleep 15; fi
           done
           exit 1
-      - name: Update 13 Kyushu JSON files only
+      - name: Update 15 Kyushu JSON files only
         if: >-
           github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.freshness.outputs.due == 'true'
         env:

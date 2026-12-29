@@ -9,6 +9,9 @@ on:
   pull_request:
     branches: [main]
     paths: ['ops/kyushu-local-blog/**', '.github/workflows/kyushu-local-blog.yml']
+  push:
+    branches: [main]
+    paths: ['ops/kyushu-local-blog/**', '.github/workflows/kyushu-local-blog.yml']
   schedule:
     - cron: '1 3 * * *'    # 12:01 JST, today's post goes live
     - cron: '53 * * * *'   # every hour: sync and self-heal
@@ -79,7 +82,7 @@ jobs:
 
   image:
     needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.test.outputs.content == 'true'
+    if: github.event_name != 'pull_request' && github.event_name != 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.content == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

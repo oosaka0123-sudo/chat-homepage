@@ -1,0 +1,63 @@
+name: Kanto spot LINE floating button guarded release
+
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/kanto_line_float_release.py'
+      - '.github/workflows/kanto-line-float-release.yml'
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact merged Kanto main SHA
+        required: true
+        type: string
+      source_run:
+        description: Successful Kanto main Pages run for that SHA
+        required: true
+        type: string
+      publish:
+        description: Publish only after reviewing the read-only preflight digest
+        required: true
+        default: false
+        type: boolean
+      plan_digest:
+        description: SHA-256 from preflight (required for publish)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline scope and rollback tests
+        run: python3 .github/scripts/kanto_line_float_release.py --self-test
+
+  release:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: kanto-best9-lolipop-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact nine-page patch and optionally publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          PUBLISH: ${{ inputs.publish }}
+          PLAN_DIGEST: ${{ inputs.plan_digest }}
+        run: python3 .github/scripts/kanto_line_float_release.py

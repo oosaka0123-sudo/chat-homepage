@@ -603,6 +603,30 @@ def index_json(posts: list[dict], cfg: dict, images: dict[str, bytes]) -> bytes:
 
 
 
+# Keep this index-only style out of the shared asset version. The list uses
+# Kanto's three-column desktop cards and left thumbnail (40%) on phones.
+INDEX_CARD_STYLE = """<style id="olb-index-card-style">
+[data-olb-list]{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+[data-olb-list] .olb-item{min-width:0}
+[data-olb-list] .olb-card{position:relative;border-radius:12px}
+[data-olb-list] .olb-card:hover,[data-olb-list] .olb-card:focus-visible{border-color:var(--teal-pale,#88b1b6)}
+[data-olb-list] .olb-card-body{min-width:0;padding:12px 14px 16px;gap:6px}
+[data-olb-list] .olb-meta{gap:4px 8px;font-size:11px;line-height:1.6}
+[data-olb-list] .olb-meta time{order:-1}
+[data-olb-list] .olb-tag,[data-olb-list] .olb-cat{border:1px solid rgba(136,177,182,.35);border-radius:99px;padding:0 8px}
+[data-olb-list] .olb-card-title{font-size:16px;line-height:1.5;font-weight:700;overflow-wrap:anywhere}
+[data-olb-list] .olb-desc{font-size:12px;line-height:1.7;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+@media(max-width:720px){
+  [data-olb-list]{grid-template-columns:minmax(0,1fr);gap:10px}
+  [data-olb-list] .olb-card{display:grid;grid-template-columns:40% minmax(0,1fr);min-height:96px}
+  [data-olb-list] .olb-card img{position:absolute;inset:0 auto 0 0;width:40%;height:100%;aspect-ratio:auto;object-fit:cover}
+  [data-olb-list] .olb-card-body{grid-column:2;padding:8px 10px;gap:4px}
+  [data-olb-list] .olb-card-title{font-size:14px;margin:4px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  [data-olb-list] .olb-desc{display:none}
+}
+</style>"""
+
+
 def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version: str, shell: dict) -> str:
     used = {cfg["areas"][p["area"]]["region"] for p in posts}
     regions = [r for r in cfg["regions"] if r != "沖縄本島"] + (["沖縄本島"] if "沖縄本島" in used else [])
@@ -621,9 +645,12 @@ def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version
             f'<ul class="olb-list" data-olb-list data-ids="{E(ids)}">' + cards + "</ul>" + empty +
             '<p class="olb-note">記事は公式サイト・自治体・観光協会のページで確かめた内容です。日時や料金は変わることがあるので、お出かけ前に各記事の出典で最新情報を確認してください。</p>'
             + _share() + "</div>")
-    return _page(cfg, shell, "沖縄の地域ブログ｜イベント・グルメ・季節の話題｜沖縄サーファーOS",
+    page = _page(cfg, shell, "沖縄の地域ブログ｜イベント・グルメ・季節の話題｜沖縄サーファーOS",
                  "砂辺・伊計島・真栄田岬など沖縄本島12地点のまわりの地域の話題。イベント、グルメ、街のニュース、季節の見どころを毎日1本。",
                  cfg["site"] + "/local-blog/", body, version)
+
+    # Inject only on this list page; generated articles and shared assets remain byte-identical.
+    return page.replace("</head>", INDEX_CARD_STYLE + "</head>", 1)
 
 
 def _render_map(post: dict, maps_key: str) -> str:
@@ -651,6 +678,19 @@ def _render_map(post: dict, maps_key: str) -> str:
         f'rel="nofollow noopener noreferrer">🚗 {E(place["name"])}へ行く</a>'
     )
     return f'<div class="olb-map">{iframe}{btn}</div>'
+
+
+def _writer() -> str:
+    return ('<aside class="olb-writer" aria-labelledby="olb-writer-name">'
+            '<a class="olb-writer-avatar" href="/writer/" aria-label="真栄田まどかのプロフィール">'
+            '<img src="/local-blog/writer-madoka.webp" width="240" height="240" alt="真栄田まどかのプロフィール画像" loading="lazy" decoding="async"></a>'
+            '<div class="olb-writer-copy">'
+            '<p class="olb-writer-label">この記事のライター</p>'
+            '<h2 id="olb-writer-name"><a href="/writer/">真栄田 まどか</a><span lang="en">MADOKA MAEDA</span></h2>'
+            '<p class="olb-writer-role">沖縄サーファーOS ライター・モデル</p>'
+            '<p class="olb-writer-bio">沖縄生まれ、沖縄育ち。海のある暮らしを楽しみながら、沖縄の魅力を全国へ届ける29歳。地元目線のリアルな沖縄を発信しています。</p>'
+            '<a class="olb-writer-more" href="/writer/">プロフィールを見る →</a>'
+            '</div></aside>')
 
 
 def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, bytes], version: str, shell: dict,
@@ -682,7 +722,7 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
             '<aside class="olb-note">日時・料金・駐車場などは変わることがあります。お出かけ前に下の出典（公式情報）で最新の案内を確認してください。</aside>'
             f'<section class="olb-sources"><h2>出典</h2><ol>{sources}</ol></section>'
             + (f'<nav class="olb-spot-links" aria-label="この地域のポイント">{spot_links}</nav>' if spot_links else "") +
-            "</article>" + _share() + related_html +
+            "</article>" + _writer() + _share() + related_html +
             '<p class="olb-back"><a href="/local-blog/">地域ブログの一覧へ →</a></p></div>')
     og_image = cfg["site"] + img if img.endswith(".webp") else ""
     return _page(cfg, shell, f'{post["title"]}｜沖縄の地域ブログ｜沖縄サーファーOS', post["description"],
@@ -721,6 +761,7 @@ def build(posts: dict[str, dict], cfg: dict, images: dict[str, bytes], now: dt.d
     files: dict[str, bytes] = {
         "local-blog/local-blog.css": css,
         "local-blog/local-blog.js": js,
+        "local-blog/writer-madoka.webp": (HERE / "writer-madoka.webp").read_bytes(),
         "local-blog/posts.json": index_json(ordered, cfg, img),
         "local-blog/index.html": render_index(ordered, cfg, img, version, shell).encode("utf-8"),
         "local-blog/sitemap.xml": sitemap_xml(ordered, cfg),

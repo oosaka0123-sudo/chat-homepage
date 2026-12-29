@@ -441,6 +441,48 @@ def test_related_mobile_two_col():
     ok(".slice(0, 4)" in js, "spot/guide related block picks 4 cards")
 
 
+def test_writer_and_filter_scroll():
+    week = [sample(date=f"2026-12-{14 + i:02d}", slug=f"w-{i}") for i in range(6)]
+    out = build(week, "2026-12-20T12:00:00+09:00")
+    html_page = out['local-blog/2026-12-19-w-5/index.html'].decode()
+    ok('class="olb-writer"' in html_page and "真栄田 まどか" in html_page and '/local-blog/writer-madoka.webp' in html_page
+       and 'href="/writer/"' in html_page, "article includes writer card for Madoka Maeda")
+    ok(html_page.index('class="olb-sources"') < html_page.index('class="olb-writer"') < html_page.index('class="olb-related"'),
+       "writer card sits after sources and before related posts")
+    avatar = out.get("local-blog/writer-madoka.webp", b"")
+    ok(1000 < len(avatar) <= 30_000 and avatar[:4] == b"RIFF" and avatar[8:12] == b"WEBP", "writer avatar is a compact valid WebP")
+    js = out["local-blog/local-blog.js"].decode()
+    ok("prefers-reduced-motion" in js and "data-olb-clone" in js, "filter scroll respects reduced motion and clones pills cleanly")
+
+
+def test_index_card_presentation_only():
+    p = sample()
+    files = build([p], "2026-12-14T13:00:00+09:00")
+    index = files["local-blog/index.html"].decode()
+    ok(index.count(lb.INDEX_CARD_STYLE) == 1, "only the index has its own list style")
+    ok('grid-template-columns:40% minmax(0,1fr)' in index and '@media(max-width:720px)' in index,
+       "mobile uses Kanto-style 40/60 horizontal cards")
+    ok('grid-template-columns:repeat(3,minmax(0,1fr))' in index, "desktop keeps three columns")
+    ok('data-olb-list' in index and p["title"] in index and p["description"] in index,
+       "server-rendered accessible card content stays in HTML")
+    ok(f'/local-blog/{p["_id"]}/' in index and 'loading="lazy"' in index,
+       "existing article link and lazy image are preserved")
+    style = lb.INDEX_CARD_STYLE
+    try:
+        lb.INDEX_CARD_STYLE = ""
+        baseline = build([p], "2026-12-14T13:00:00+09:00")
+    finally:
+        lb.INDEX_CARD_STYLE = style
+    ok(files.keys() == baseline.keys(), "list presentation does not add/remove generated paths")
+    for path, data in files.items():
+        if path == "local-blog/index.html":
+            ok(data.replace(style.encode(), b"") == baseline[path],
+               "the list is byte-identical apart from the scoped style")
+        else:
+            ok(data == baseline[path] and b"olb-index-card-style" not in data,
+               f"index style leaked into {path}")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

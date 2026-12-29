@@ -1,7 +1,7 @@
 # 東北サーファーKS 地域ブログ
 
 https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの地域の話題（イベント・グルメ・街の話題・季節・歴史文化・海と環境）を毎日1本、日本時間05:00に公開する。
-関東サーファーKS・沖縄サーファーOS（`ops/okinawa-local-blog/`）の地域ブログと同じ作りで、確認は関東と同じ「週1回のまとめ」。
+関東サーファーKS・沖縄サーファーOS（`ops/okinawa-local-blog/`）の地域ブログと同じ作り。人の確認なしで毎日自動（2026-12-28 まこの決定）。
 
 ## 地域タグ（まこが決めた4地域）
 
@@ -18,9 +18,9 @@ https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの�
 
 | 部署 | 東北KS（ここ） | 動く時 |
 |---|---|---|
-| 1. 企画部 | `localblog.py plan` — 地域の順番（`config.json` の `rotation`、4地域を交互）と曜日のカテゴリ、直近45日の題名・出典 | 土曜の準備の最初 |
-| 2. 取材・執筆部 | 毎週土曜に翌日曜〜土曜の7本を用意し、まこに1回まとめて確認（`ROUTINE.md`） | 土曜 |
-| 3. 画像部 | `image.py`（gemini-2.5-flash-image・Flex、記事ごとに1枚、呼ぶ前に予約、失敗時は `localblog.py` の SVG） | まこの「はい」のあと手動で起動 |
+| 1. 企画部 | `localblog.py plan` — 地域の順番（`config.json` の `rotation`、4地域を交互）と曜日のカテゴリ、直近45日の題名・出典 | 毎日の手順の最初 |
+| 2. 取材・執筆部 | 書き手は Google Antigravity（2027-01-03 の公開分から）。Claude は使わない。始め方は `ANTIGRAVITY_SETUP.md`。翌日の記事を1本書いて push（`ROUTINE.md`） | 毎日20:00 JST |
+| 3. 画像部 | 書き手が自分の画像機能で1枚作り、`image.py save` で WebP にして記事と一緒に push（追加料金なし）。無ければ `localblog.py` の SVG | 毎日20:00 JST |
 | 4. 検査部 | `localblog.py validate`（形式・文字数・出典・URL/HTML混入・45日の重複・1日1本、`--batch` で翌週7本） | push のたび |
 | 5. 公開部 | `localblog.py build`（一覧・記事・posts.json・CSS・JS・cards.js。記事の日付の05:00 JST 前は出さない＝予約公開） | push・05:01・毎時53分・関東BEST9配信のあと |
 | 6. 本番配信部 | `publish.py`（ロリポップの `tohoku` フォルダの `local-blog/` へ、バックアップ・照合） | 同上 |
@@ -59,7 +59,7 @@ https://tohoku.rss7.net/local-blog/ に、東北6県・15地点のまわりの�
 ## 画像（有料）
 
 gemini-2.5-flash-image・Flex（1枚およそ3円）、記事ごとに1枚。キーは chat-homepage の Actions Secrets の `GEMINI_API_KEY`（九州・沖縄と共用）。
-**自動では作らない。** 毎週の確認でまこが「はい」と答えた記事IDだけを、`Tohoku local blog` の手動実行（`batch_posts`）に渡して作る（1回7枚まで、約21円）。
+**自動では使わない。** 毎日の画像は書き手（アンチグラビティ）が作る。ここは `Tohoku local blog` を手動で実行し、記事IDを渡したとき（`batch_posts`、1回7枚まで）だけ動く。
 入力画像は送らず、記事の場所・時間帯・季節・題名と要約から新しくセミリアルの絵を描く。人・文字・ロゴは描かない。失敗したらSVGのまま。
 
 ## テスト

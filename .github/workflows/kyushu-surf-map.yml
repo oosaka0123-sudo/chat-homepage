@@ -1,0 +1,87 @@
+name: Kyushu surf map publication
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-surf-map/**', '.github/workflows/kyushu-surf-map.yml']
+  push:
+    branches: [main]
+    paths: ['ops/kyushu-surf-map/**', '.github/workflows/kyushu-surf-map.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: publish=公開 / remove=サーフマップだけを取り除く
+        type: choice
+        options: [publish, remove]
+        default: publish
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-surf-map-pr-{0}', github.event.pull_request.number) || 'kyushu-lolipop-publication' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'pull_request' || inputs.mode != 'remove'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ops/kyushu-surf-map
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Offline tests
+        run: python3 test_publish.py && node --check assets/ks-surf-map.js
+      - name: Read-only plan against the live site
+        run: python3 publish.py plan
+      - name: Browser check on the live page with the change applied
+        run: |
+          pip install --quiet playwright
+          python3 browser_check.py preview
+
+  publish:
+    needs: verify
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (needs.verify.result == 'success' || inputs.mode == 'remove')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ops/kyushu-surf-map
+    env:
+      MODE: ${{ inputs.mode || 'publish' }}
+      KSM_BACKUP_DIR: ${{ github.workspace }}/ksm-backup
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Write only the allowed Kyushu files, with backup and HTTPS verification
+        env:
+          KYUSHU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          KYUSHU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          CONFIRM_KYUSHU: kyushu.rss7.net
+        run: |
+          case "$MODE" in publish|remove) ;; *) exit 1 ;; esac
+          python3 publish.py "$MODE"
+      - name: Browser check on the published page
+        if: env.MODE == 'publish'
+        run: |
+          pip install --quiet playwright
+          python3 browser_check.py live
+      - name: Keep the replaced files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyushu-surf-map-backup-${{ github.run_id }}
+          path: ksm-backup
+          if-no-files-found: ignore
+          retention-days: 30

@@ -321,4 +321,3 @@ if __name__=="__main__":
         print("Kyushu maintenance stopped:",type(error).__name__,file=sys.stderr)
         if isinstance(error,ValueError): print(str(error),file=sys.stderr)
         sys.exit(1)
-

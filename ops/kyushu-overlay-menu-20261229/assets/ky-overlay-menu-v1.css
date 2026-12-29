@@ -1,0 +1,18 @@
+/* Only the cloned menu inside the Kyushu full-screen dialog. */
+.ky-overlay-dialog .ky-overlay-shell{box-sizing:border-box;max-width:100%}
+.ky-overlay-dialog .ky-overlay-close{flex-shrink:0}
+.ky-overlay-dialog .ky-overlay-links{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-top{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;grid-column:1/-1;padding-bottom:12px;margin-bottom:4px;border-bottom:1px solid rgba(172,207,222,.16)}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-top a{min-height:46px;justify-content:space-between;padding:0 14px;border:1px solid rgba(244,93,67,.35);border-radius:8px;background:rgba(244,93,67,.09);color:#f4efe6;font:500 14px/1.3 system-ui,-apple-system,sans-serif}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-top a::after{content:"›";color:#f45d43;font-size:18px;line-height:1}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-label{grid-column:1/-1;margin:4px 2px 2px;color:#8fb5c4;font:500 12px/1.3 system-ui,-apple-system,sans-serif;letter-spacing:.08em}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-row{box-sizing:border-box;display:flex;align-items:center;gap:8px;min-width:0;min-height:54px;padding:4px 9px 4px 10px;border:1px solid rgba(172,207,222,.16);border-radius:8px;background:rgba(10,41,55,.45)}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-wave{display:block;width:18px;height:18px;flex:0 0 18px;color:#f45d43}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-spot{box-sizing:border-box;display:flex;flex:1;min-width:0;min-height:44px;padding:5px 0;border:0;background:transparent;color:#f4efe6;font:400 14px/1.3 system-ui,-apple-system,sans-serif;white-space:normal;overflow-wrap:anywhere}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-guide{box-sizing:border-box;display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;min-width:62px;min-height:44px;padding:0 10px;border:1px solid rgba(244,93,67,.65);border-radius:5px;background:transparent;color:#f45d43;font:600 11px/1 system-ui,-apple-system,sans-serif;letter-spacing:.08em}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-row.is-active{border-color:rgba(244,93,67,.8);background:rgba(244,93,67,.12)}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-row.is-active .ks-menu-spot{font-weight:600;color:#f45d43}
+.ky-overlay-dialog .ky-overlay-links .ks-menu-guide:hover,.ky-overlay-dialog .ky-overlay-links .ks-menu-guide[aria-current="page"]{background:#f45d43;border-color:#f45d43;color:#082331}
+@media(min-width:760px){
+  .ky-overlay-dialog .ky-overlay-links,.ky-overlay-dialog .ky-overlay-links .ks-menu-top{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

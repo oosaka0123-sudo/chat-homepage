@@ -8,7 +8,7 @@ import re
 import shutil
 from urllib.parse import urlsplit
 from urllib.request import Request,urlopen
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from publish import PAGES,SPOTS,PREVIOUS,check,base
 
 spec=importlib.util.spec_from_file_location('ks_menu_fixture',PREVIOUS/'browser_check.py')
@@ -91,17 +91,20 @@ def verify(staged=None):
                 assert close.evaluate('e=>e===document.activeElement'),(path,width,'forward focus trap')
                 page.keyboard.press('Escape')
                 dialog.wait_for(state='hidden')
-                assert toggle.evaluate('e=>e===document.activeElement') and toggle.get_attribute('aria-expanded')=='false',(path,width,'focus restore')
+                expect(toggle).to_be_focused(timeout=3000)
+                expect(toggle).to_have_attribute('aria-expanded','false',timeout=3000)
                 toggle.click()
                 close.click()
                 dialog.wait_for(state='hidden')
-                assert toggle.evaluate('e=>e===document.activeElement'),(path,width,'close restore')
+                expect(toggle).to_be_focused(timeout=3000)
+                expect(toggle).to_have_attribute('aria-expanded','false',timeout=3000)
                 # Same-document map link must close the full-screen dialog.
                 if path=='index.html':
                     toggle.click()
                     nav.locator('a[href="/#surf-map"]').click()
                     dialog.wait_for(state='hidden')
-                    assert page.evaluate("location.hash")== '#surf-map',(path,width,'map link')
+                    expect(page).to_have_url(re.compile(r"#surf-map$"),timeout=3000)
+                    expect(toggle).to_have_attribute("aria-expanded","false",timeout=3000)
                 assert not errors,(path,width,errors)
                 print(f'PASS {path} {width}px: 15 rows, 18px icons, full-screen modal, keyboard and close',flush=True)
         browser.close()

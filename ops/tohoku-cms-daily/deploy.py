@@ -5,8 +5,8 @@ script compares it with the files on FTPS and uploads only what changed. Other r
 touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rss7.net.
 
     python3 -E deploy.py test
-    python3 -E deploy.py preflight --site DIR [--scope auto|full|forecast] [--log FILE]
-    python3 -E deploy.py publish   --site DIR [--scope auto|full|forecast] [--log FILE]
+    python3 -E deploy.py preflight --site DIR [--scope auto|full|forecast|contact-static] [--log FILE]
+    python3 -E deploy.py publish   --site DIR [--scope auto|full|forecast|contact-static] [--log FILE]
     python3 -E deploy.py selftest  [--log FILE]
     python3 -E deploy.py digest    --site DIR [--manifest FILE]   # prints the build digest (publish --expect-digest)
 
@@ -28,6 +28,7 @@ scope forecast (the hourly wave-forecast refresh, tohoku-forecast-refresh.yml): 
           (an article not yet delivered by the CMS run, a design change awaiting a manual full run) are skipped
           and listed in the log, so the two scheduled jobs never block each other.
           In scope auto the forecast-owned files are skipped the same way (the CMS build has no forecasts).
+scope contact-static (manual only): repairs the five information/contact static files without touching the forecast or article jobs.
 scope full (manual run by the owner): any built file may change, robots.txt still never changes here.
 Dotfiles in the build (.htaccess and other server rules) are skipped: they are delivered by hand only.
 Nothing is ever deleted on the server except a file this run created and then rolled back.
@@ -62,6 +63,7 @@ AUTO_LIMIT = 20
 FORECAST_LIMIT = 40
 FORECAST_RE = re.compile(r"spots/[a-z0-9]+(?:-[a-z0-9]+)*/index\.html|data/forecast/[a-z0-9]+(?:-[a-z0-9]+)*\.json")
 NEVER = {"robots.txt"}
+CONTACT_STATIC = ("ts-contact.js", "about/index.html", "privacy/index.html", "contact/thanks.html", "contact/index.html")
 
 
 class Stop(Exception):
@@ -137,6 +139,9 @@ def plan(files, remote, scope):
         outside = [rel for rel in changed if not in_auto_scope(rel)]
         require(not outside, "changes outside the daily scope need a manual full run: " + ", ".join(outside[:10]))
         require(len(changed) <= AUTO_LIMIT, f"{len(changed)} files changed; the daily limit is {AUTO_LIMIT}")
+    if scope == "contact-static":
+        require(set(CONTACT_STATIC).issubset(files), "contact-static build lacks required files")
+        return [rel for rel in CONTACT_STATIC if rel in changed]  # JS and completion page before form
     if scope == "forecast":
         changed = [rel for rel in changed if FORECAST_RE.fullmatch(rel)]  # everything else belongs to other runs
         require(len(changed) <= FORECAST_LIMIT, f"{len(changed)} files changed; the forecast limit is {FORECAST_LIMIT}")
@@ -376,6 +381,22 @@ def test():
         raise AssertionError("robots change must stop")
     except Stop:
         assert ftp.ops == []
+    # A contact-only repair must never write forecast, article, home, or unrelated files.
+    contact = dict(new, **{rel: ("new " + rel).encode() for rel in CONTACT_STATIC})
+    contact["spots/misawa/index.html"] = b"unwanted spot"
+    ftp = FakeFTP(built)
+    log = deliver(contact, ftp, "preflight", "contact-static", http(ftp), quiet)
+    assert [x["path"] for x in log["changed"]] == list(CONTACT_STATIC) and ftp.ops == []
+    log = deliver(contact, ftp, "publish", "contact-static", http(ftp), quiet, expect_digest=site_digest(contact))
+    assert [x.split()[1] for x in ftp.ops] == list(CONTACT_STATIC)
+    assert ftp.files["spots/misawa/index.html"] == built["spots/misawa/index.html"] and ftp.files["index.html"] == built["index.html"]
+    assert "index.html" in log["skipped_other_job"]
+    assert all(rel not in ftp.files for rel in contact if rel.startswith("articles/"))
+    try:
+        plan(built, built, "contact-static")
+        raise AssertionError("missing contact files must stop")
+    except Stop:
+        pass
     # Daily limit.
     many = dict(built, **{f"articles/a{i}/index.html": b"x" for i in range(AUTO_LIMIT + 1)})
     ftp = FakeFTP(built)
@@ -477,7 +498,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("mode", choices=("test", "preflight", "publish", "selftest", "digest"))
     cli.add_argument("--site", type=pathlib.Path)
-    cli.add_argument("--scope", choices=("auto", "full", "forecast"), default="auto")
+    cli.add_argument("--scope", choices=("auto", "full", "forecast", "contact-static"), default="auto")
     cli.add_argument("--log", type=pathlib.Path)
     cli.add_argument("--source-sha", help="Tohoku commit the build was made from (40 hex), recorded in the log")
     cli.add_argument("--expect-digest", help="publish/preflight: refuse unless the build digest equals this")

@@ -26,10 +26,10 @@ on:
         description: preflight = read-only comparison; publish = upload changed files; selftest = temporary test file only
       scope:
         type: choice
-        options: [auto, full]
+        options: [auto, full, contact-static]
         default: auto
         required: true
-        description: auto = articles, home and sitemap only; full = any built file (robots.txt never)
+        description: auto = articles/home/sitemap; contact-static = five info/contact files only; full = any built file (robots.txt never)
       source_sha:
         type: string
         required: false
@@ -106,6 +106,13 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           { echo "Tohoku source_sha: \`$head\`"; echo; echo "site_digest: \`$digest\`"; echo;
             echo "To publish exactly this build, run mode=publish with these two values."; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Confirm the existing contact backend before contact-static delivery
+        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'contact-static' && inputs.mode != 'selftest'
+        run: |
+          set -euo pipefail
+          # GET must be rejected; this is a read-only endpoint availability check, not a mail submission.
+          code=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "https://tohoku.rss7.net/contact/send.php?verify=${GITHUB_RUN_ID}")
+          test "$code" = 405 || { echo "::error::Tohoku contact endpoint returned $code instead of 405"; exit 1; }
       - name: Deliver changed files to tohoku.rss7.net
         if: github.event_name != 'pull_request'
         env:
@@ -120,7 +127,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$MODE" in preflight|publish|selftest) ;; *) exit 1 ;; esac
-          case "$SCOPE" in auto|full) ;; *) exit 1 ;; esac
+          case "$SCOPE" in auto|full|contact-static) ;; *) exit 1 ;; esac
           status=0
           if [ "$MODE" = selftest ]; then
             python3 -E ops/tohoku-cms-daily/deploy.py selftest --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?

@@ -22,7 +22,7 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(publish.allowed_write("spots/kizakihama/index.html"))
         self.assertTrue(publish.allowed_write("guide/kizakihama/index.html"))
         self.assertTrue(publish.allowed_write("robots.txt"))
-        self.assertEqual(len(publish.TARGET_PAGES), 28)
+        self.assertEqual(len(publish.TARGET_PAGES), 32)
 
         # Strictly forbidden paths
         self.assertFalse(publish.allowed_write("local-blog/posts.json"))
@@ -32,12 +32,34 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(publish.allowed_write("sitemap.xml"))
         self.assertFalse(publish.allowed_write("assets/app.js"))
 
+    def test_nav_upgrade_exact_and_idempotent(self):
+        old=set(publish.SPOTS)-{"nokita","tsurikawa"}
+        rows="".join(f'<div class="ks-menu-row"><a class="ks-menu-spot" href="/spots/{s}/">'+("芥屋" if s=="keya" else s)+f'（福岡）</a><a class="ks-menu-guide" href="/guide/{s}/">GUIDE</a></div>' for s in sorted(old))
+        grids="".join('<nav class="footer-spot-grid">'+''.join(f'<a href="/{g}/{s}/">{s}</a>' for s in sorted(old))+'</nav>' for g in ('spots','guide'))
+        raw=('<details class="menu"><nav><p>九州13ポイント</p>'+rows+'</nav></details><main>歴史記事：かつて13ポイント</main><footer><strong>九州13ポイント</strong><strong>九州13ポイント サーフガイド</strong>'+grids+'</footer>').encode()
+        out=publish.upgrade_public_nav(raw)
+        self.assertEqual(publish.upgrade_public_nav(out),out)
+        self.assertIn('<main>歴史記事：かつて13ポイント</main>'.encode(),out)
+        for slug in ("nokita","tsurikawa"):
+            self.assertEqual(out.count(f'href="/spots/{slug}/"'.encode()),2)
+            self.assertEqual(out.count(f'href="/guide/{slug}/"'.encode()),2)
+        with self.assertRaises(publish.Stop):
+            publish.upgrade_public_nav(raw.replace(b'href="/spots/keya/"',b'href="/spots/bogus/"',1))
+
     def test_public_bundle_loads_and_enforces_publish_date(self):
         files, posts, ver = publish.load_public_bundle(HERE / "public", as_of_date="2026-12-20")
         self.assertGreaterEqual(len(posts), 5)
         self.assertTrue(all(p["date"] <= "2026-12-20" for p in posts))
         self.assertEqual(len(ver), 10)
         self.assertIn("surf-magazine/sitemap.xml", files)
+        for rel,raw in files.items():
+            if rel.endswith(".html"):
+                self.assertEqual(publish.upgrade_public_nav(raw),raw)
+                self.assertEqual(raw.count(b'class="ks-menu-spot"'),15)
+                self.assertEqual(raw.count(b'class="ks-menu-guide"'),15)
+                for slug in ("nokita","tsurikawa"):
+                    self.assertIn(f'href="/spots/{slug}/"'.encode(),raw)
+                    self.assertIn(f'href="/guide/{slug}/"'.encode(),raw)
         # Earlier cutoff hides newer articles
         _, earlier, _ = publish.load_public_bundle(HERE / "public", as_of_date="2026-12-16")
         self.assertTrue(all(p["date"] <= "2026-12-16" for p in earlier))
@@ -59,6 +81,15 @@ class PublishTests(unittest.TestCase):
         self.assertLess(out.index("<!--/ks-local-blog-cards-->"), out.index('<footer class="site-footer">'))
         self.assertIn("<!--ks-local-blog-cards--><section class=\"klb-block\">EXISTING</section><!--/ks-local-blog-cards-->", out)
         self.assertEqual(publish.strip_ksm(out), raw.decode("utf-8"))
+        for slug in ("nokita","tsurikawa"):
+            for group in ("spots","guide"):
+                route=f"{group}/{slug}/index.html"
+                self.assertTrue(publish.allowed_write(route))
+                page=publish.patch_page(route,raw,posts,ver).decode()
+                self.assertIn(f'data-spot="{slug}"',page)
+                self.assertIn(f'data-area="{slug}"',page)
+                self.assertIn('data-region="fukuoka-saga"',page)
+                self.assertEqual(publish.strip_ksm(page),raw.decode())
 
     def test_patch_robots_preserves_local_blog_and_is_reversible(self):
         raw = (

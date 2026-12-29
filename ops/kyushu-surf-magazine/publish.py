@@ -54,6 +54,8 @@ SPOTS = {
     "mitoma": ("mitoma", "fukuoka-saga"),
     "tategami": ("tategami", "fukuoka-saga"),
     "eguchihama": ("eguchihama", "kagoshima"),
+    "nokita": ("nokita", "fukuoka-saga"),
+    "tsurikawa": ("tsurikawa", "fukuoka-saga"),
 }
 
 TARGET_PAGES: dict[str, tuple[str, str, str]] = {
@@ -225,10 +227,53 @@ def load_public_bundle(public_dir: Path, as_of_date: str | None = None) -> tuple
         if rel.endswith(".html"):
             check(raw.count(INDEXED.encode()) == 1, "Generated HTML must be index,follow once: " + rel)
             check(b"klb-" not in raw, "Generated magazine HTML must not contain klb- classes: " + rel)
-            active_files[rel] = add_social(raw)
+            active_files[rel] = add_social(upgrade_public_nav(raw))
 
     ver = asset_version(active_files["surf-magazine/magazine.css"], active_files["surf-magazine/magazine.js"])
     return active_files, published, ver
+
+
+
+def upgrade_public_nav(raw: bytes) -> bytes:
+    """Only update generated magazine navigation, never editorial content.
+    Accept an exact legacy 13-point menu/grids or an already upgraded 15-point
+    version. Ambiguous, mixed or duplicate entries fail closed.
+    """
+    text=raw.decode("utf-8")
+    names={"nokita":"野北","tsurikawa":"釣川河口"}
+    old=set(SPOTS)-set(names)
+    new=set(SPOTS)
+    menus=MENU_RE.findall(text)
+    grids=re.findall(r'<nav class="footer-spot-grid"[^>]*>.*?</nav>',text,re.S)
+    check(len(menus)==1 and len(grids)==2,"Unexpected magazine navigation")
+    menu=menus[0]
+    groups=[re.findall(r'class="ks-menu-spot" href="/spots/([a-z]+)/"',menu),
+            re.findall(r'class="ks-menu-guide" href="/guide/([a-z]+)/"',menu),
+            re.findall(r'href="/spots/([a-z]+)/"',grids[0]),
+            re.findall(r'href="/guide/([a-z]+)/"',grids[1])]
+    def exact(groups,want):
+        return all(len(g)==len(want) and set(g)==want for g in groups)
+    if exact(groups,new):
+        check('九州13ポイント' not in menu and all('九州13ポイント' not in g for g in grids),"Stale magazine menu count")
+        return raw
+    check(exact(groups,old),"Incomplete or mixed magazine point navigation")
+    rows=re.findall(r'<div class="ks-menu-row">(?:(?!</div>).)*href="/spots/keya/"(?:(?!</div>).)*</div>',menu,re.S)
+    check(len(rows)==1,"Ambiguous source row")
+    additions=''.join(rows[0].replace('keya',slug).replace('芥屋',name) for slug,name in names.items())
+    check(menu.count('</nav>')==1 and menu.count('九州13ポイント')==1,"Unexpected legacy menu structure")
+    updated=menu.replace('</nav>',additions+'</nav>').replace('九州13ポイント','九州15ポイント')
+    text=text.replace(menu,updated,1)
+    for group,grid in zip(('spots','guide'),grids):
+        check(text.count(grid)==1 and grid.count('</nav>')==1,"Ambiguous footer grid")
+        extra=''.join(f'<a href="/{group}/{slug}/">{name}</a>' for slug,name in names.items())
+        text=text.replace(grid,grid.replace('</nav>',extra+'</nav>'),1)
+    for label in ('九州13ポイント','九州13ポイント サーフガイド'):
+        marker='<strong>'+label+'</strong>'
+        check(text.count(marker)==1,"Unexpected legacy footer label")
+        text=text.replace(marker,marker.replace('13','15'),1)
+    result=text.encode("utf-8")
+    check(upgrade_public_nav(result)==result,"Magazine nav upgrade not idempotent")
+    return result
 
 
 def _select_cards(posts: list[dict], spot: str, area: str, region: str, limit: int = 4) -> list[dict]:
@@ -509,7 +554,7 @@ def run(mode: str, public_dir: Path, as_of_date: str | None = None) -> int:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(old_bytes)
 
-        # Upload order: /surf-magazine/* assets/images/articles/posts.json/index/sitemap FIRST, then 28 HTML pages, then robots.txt
+        # Upload order: /surf-magazine/* assets/images/articles/posts.json/index/sitemap FIRST, then 32 HTML pages, then robots.txt
         upload_order = (
             sorted(k for k in mag_files if k.startswith("surf-magazine/images/") or k.endswith((".css", ".js")))
             + sorted(k for k in mag_files if k.endswith("/index.html") and k != "surf-magazine/index.html")
@@ -543,7 +588,7 @@ def run(mode: str, public_dir: Path, as_of_date: str | None = None) -> int:
                     log("Rollback failed for " + path)
             raise
 
-    # Post-publish HTTPS verification of all /surf-magazine/ files, 28 HTML pages, robots.txt
+    # Post-publish HTTPS verification of all /surf-magazine/ files, 32 HTML pages, robots.txt
     verify_paths = list(mag_files.keys()) + list(patched_pages.keys()) + [ROBOTS]
     for path in verify_paths:
         expected = all_targets[path]

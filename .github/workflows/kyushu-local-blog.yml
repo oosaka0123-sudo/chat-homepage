@@ -1,6 +1,6 @@
 # 九州サーファーKS 地域ブログ（https://kyushu.rss7.net/local-blog/）
 # 部署: 1企画・4検査・5公開は localblog.py、3画像は image.py（Gemini 1日1枚、失敗時SVG）、6本番配信は publish.py。
-# 2取材・執筆は毎日のルーティン（Claude）が記事JSONを専用ブランチ kyushu-local-blog に push する。
+# 2取材・執筆は毎日の書き手（アンチグラビティ、ROUTINE.md）が記事JSONを専用ブランチ kyushu-local-blog に push する。
 # その push で content-branch のワークフローがこのワークフローを main で起動する。
 # 記事は日本時間12:00まで出さない。12:01 の定時と、毎時53分の同期（違いがあるときだけ書く）で本番に出る。
 name: Kyushu local blog

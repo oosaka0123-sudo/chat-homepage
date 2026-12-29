@@ -4,7 +4,7 @@ Python 3 標準ライブラリだけで動く。外部 API・課金なし。
 
 部署との対応（README.md も参照）
   1. 企画部   plan()      その日の地域とカテゴリ、直近45日の題名・出典を出す
-  2. 取材・執筆部         毎日のルーティン（Claude、Web検索）。このファイルは使わない
+  2. 取材・執筆部         毎日の書き手（アンチグラビティ、Web検索）。ROUTINE.md。このファイルは plan・validate だけ使う
   3. 画像部   art_svg()   記事ごとの SVG イラスト（Gemini 画像は image.py、失敗時はこの SVG）
   4. 検査部   validate()  形式・文字数・出典・重複・HTML/URL 混入
   5. 公開部   build()     一覧・記事・posts.json・CSS・JS を組版（12:00 JST 以降の記事だけ）

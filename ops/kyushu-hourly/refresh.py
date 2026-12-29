@@ -34,7 +34,9 @@ SPOTS=[
  ("ikuragahama",32.1944,131.556,32.20834,131.70836,"MG"),
  ("mitoma",33.7022,130.416,33.79166,130.37502,"QF"),
  ("tategami",33.5282,129.95,33.54166,129.95836,"KA"),
- ("umegahama",31.5799,131.412,31.45834,131.45836,"AB")]
+ ("umegahama",31.5799,131.412,31.45834,131.45836,"AB"),
+ ("nokita",33.6092,130.161,33.66667,130.08334,"KA"),
+ ("tsurikawa",33.8528,130.499,33.91667,130.5,"QF")]
 # Open-Meteo returned different sea-grid centers on 2026-12-28 after previously
 # returning the SPOTS coordinates. Both verified generations are allowed per spot;
 # a generic wider tolerance would silently admit unrelated or inland cells.
@@ -57,6 +59,8 @@ MARINE_GRID_ALTERNATES={
     "mitoma":(33.75,130.33334),
     "tategami":(33.583336,129.91669),
     "umegahama":(31.416672,131.41669),
+    "nokita":(33.66667,130.08334),
+    "tsurikawa":(33.91667,130.5),
 }
 MARINE_REQUEST_OVERRIDES={"tategami":MARINE_GRID_ALTERNATES["tategami"]}
 MARINE_GRID_TOLERANCE=.002
@@ -64,10 +68,15 @@ MARINE_DISTANCE_LIMIT_KM=20.0
 
 PORTS={"MG":"宮崎","Z6":"細島","AB":"油津","KA":"唐津","QF":"博多","ZJ":"阿久根"}
 FEEDS={
- "marine":("https://marine-api.open-meteo.com/v1/marine",{"hourly":"wave_height,wave_period","daily":"wave_height_max","cell_selection":"sea"}),
+ "marine":("https://marine-api.open-meteo.com/v1/marine",{"hourly":"wave_height,wave_period,wave_direction","daily":"wave_height_max","cell_selection":"sea"}),
  "weather":("https://api.open-meteo.com/v1/forecast",{"hourly":"wind_speed_10m,wind_direction_10m,weather_code,temperature_2m,precipitation,precipitation_probability","daily":"weather_code,wind_speed_10m_max,wind_direction_10m_dominant","wind_speed_unit":"ms"})}
 LIMIT=2_000_000
 IDS={s[0] for s in SPOTS}
+NEW_IDS={"nokita","tsurikawa"}
+LEGACY_IDS=IDS-NEW_IDS
+def missing_initial(files):
+    require({i+".json" for i in LEGACY_IDS}<=files,"existing legacy forecast files missing")
+    return {i for i in NEW_IDS if i+".json" not in files}
 def require(ok,message):
     if not ok: raise ValueError(message)
 def get(url,limit=LIMIT):
@@ -99,7 +108,7 @@ def validate_grid(kind,s,r):
         require(max(abs(actual[0]-s[1]),abs(actual[1]-s[2]))<=.25,"grid "+s[0])
 
 def validate_feed(kind,records,start):
-    require(isinstance(records,list) and len(records)==13,"location count")
+    require(isinstance(records,list) and len(records)==len(SPOTS),"location count")
     vars=FEEDS[kind][1]
     for i,(s,r) in enumerate(zip(SPOTS,records)):
         require(r.get("location_id",0)==i and r.get("utc_offset_seconds")==32400,"location/timezone")
@@ -113,7 +122,7 @@ def validate_feed(kind,records,start):
                 require(len(arr)==n and all(v is None or finite(v) for v in arr),"values "+key)
                 if key in ("wave_height","wave_period","wave_height_max","wind_speed_10m","wind_speed_10m_max","precipitation"):
                     require(all(v is None or v>=0 for v in arr),"negative "+key)
-                if "direction" in key: require(all(v is None or 0<=v<=360 for v in arr),"wind direction")
+                if "direction" in key: require(all(v is None or 0<=v<=360 for v in arr),"direction")
                 if key=="precipitation_probability": require(all(v is None or 0<=v<=100 for v in arr),"rain probability")
             r[group]={key:sec[key][:n] for key in ["time",*keys]}
     return records
@@ -198,8 +207,8 @@ def prepare(folder):
         item["daytime_daily"]=daily_rows(item["marine"],item["weather"])
         item["reference_tide"]=tides[s[0]]
         (folder/(s[0]+".json")).write_text(json.dumps(item,ensure_ascii=True,separators=(",",":"),allow_nan=False),encoding="utf-8")
-    print("PASS actual forecasts: 13 locations; 240 hours; 10 days; JST",now.isoformat(timespec="seconds"),flush=True)
-    print("JMA available days:",sum(len(t["days"]) for t in tides.values()),"/39",flush=True)
+    print("PASS actual forecasts: 15 locations; 240 hours; 10 days; JST",now.isoformat(timespec="seconds"),flush=True)
+    print("JMA available days:",sum(len(t["days"]) for t in tides.values()),"/45",flush=True)
 def payload(folder):
     require({p.name for p in folder.iterdir()}=={i+".json" for i in IDS},"payload scope")
     data={i:(folder/(i+".json")).read_bytes() for i in sorted(IDS)}
@@ -212,6 +221,7 @@ def payload(folder):
         d=json.loads(raw);date=t.astimezone(TOKYO).date().isoformat()
         require(d["marine"]["daily"]["time"][0]==date and d["weather"]["daily"]["time"][0]==date and len(d["daytime_daily"])==10,"daily contract")
         require(d["reference_tide"]["local_applicability_verified"] is False,"tide contract")
+        require(len(d["marine"]["hourly"]["wave_direction"])==240,"wave direction contract")
     return data,t
 def read_remote(ftp,name):
     raw=bytearray()
@@ -226,21 +236,25 @@ def publish(folder):
         ftp.connect(HOST,21);ftp.login(os.environ["KYUSHU_FTP_USER"],os.environ["KYUSHU_FTP_PASSWORD"]);ftp.prot_p()
         ftp.cwd(DEST);require(ftp.pwd().rstrip("/")==DEST,"destination")
         files={name for name,f in ftp.mlsd() if f.get("type")=="file"}
-        require({i+".json" for i in IDS}<=files,"initial files missing")
+        initial=missing_initial(files)
         old={}
         for i in data:
+            if i in initial: continue
             raw=read_remote(ftp,i+".json");old[i]=raw
             old_stamp=stamp(raw,i)
             require(old_stamp<t or raw==data[i],"newer or conflicting forecast")
-        print("PASS existing 13 forecast files; oldest/newest:",min(stamp(v,i) for i,v in old.items()).isoformat(),max(stamp(v,i) for i,v in old.items()).isoformat(),flush=True)
+        print("PASS existing forecast files; oldest/newest:",min(stamp(v,i) for i,v in old.items()).isoformat(),max(stamp(v,i) for i,v in old.items()).isoformat(),flush=True)
         for i,raw in data.items():
-            if raw==old[i]:continue
+            if i in old and raw==old[i]:continue
             tmp=".ks-hourly-"+i+".part";name=i+".json"
             # Fixed maintenance-owned staging name; no other files or directories touched.
             require(ftp.pwd().rstrip("/")==DEST,"destination changed")
             ftp.storbinary("STOR "+tmp,io.BytesIO(raw))
             require(read_remote(ftp,tmp)==raw,"stage verification")
-            require(read_remote(ftp,name)==old[i],"concurrent write")
+            if i in initial:
+                require(name not in {n for n,_ in ftp.mlsd()},"concurrent creation")
+            else:
+                require(read_remote(ftp,name)==old[i],"concurrent write")
             require(dt.datetime.now(TOKYO).date()==t.astimezone(TOKYO).date(),"date changed")
             ftp.rename(tmp,name)
             require(read_remote(ftp,name)==raw,"rename verification")
@@ -248,7 +262,7 @@ def publish(folder):
     for i,raw in data.items():
         digest=hashlib.sha256(raw).hexdigest()
         require(get(PUBLIC+i+".json?v="+digest[:16])==raw,"public verification "+i)
-    print("PASS 13/13 public forecasts verified; generation",t.isoformat(),flush=True)
+    print("PASS 15/15 public forecasts verified; generation",t.isoformat(),flush=True)
 def self_test():
     start=dt.datetime(2026,11,29,tzinfo=TOKYO)
     def fixture(kind):
@@ -261,6 +275,11 @@ def self_test():
                 row[group]={"time":times,**{k:[1]*len(times) for k in FEEDS[kind][1][group].split(",")}}
             records.append(row)
         return records
+    assert missing_initial({i+".json" for i in LEGACY_IDS})==NEW_IDS
+    assert missing_initial({i+".json" for i in IDS})==set()
+    try: missing_initial(set())
+    except ValueError: pass
+    else: raise AssertionError("missing legacy accepted")
     # Both complete provider grid generations are accepted, without relaxing
     # unrelated-location, date, shape, numerical or timezone checks.
     assert set(MARINE_GRID_ALTERNATES)==IDS
@@ -290,7 +309,7 @@ def self_test():
     try:validate_feed("marine",r,start)
     except ValueError:pass
     else:raise AssertionError("wrong date accepted")
-    print("PASS offline checks: 13 spots, legacy/current sea grids, rejected inland/wrong grids, date, timezone, daily aggregation and missing data")
+    print("PASS offline checks: 15 spots, legacy/current sea grids, rejected inland/wrong grids, date, timezone, daily aggregation and missing data")
 if __name__=="__main__":
     try:
         mode=sys.argv[1]

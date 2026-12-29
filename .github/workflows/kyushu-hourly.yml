@@ -25,10 +25,10 @@ jobs:
       - name: Verify pinned maintenance code, run offline checks
         run: |
           set -euo pipefail
-          test "$(git hash-object ops/kyushu-hourly/refresh.py)" = fecbd790f3cd033bdaca7859e0e9b2daf73f37e2
+          test "$(git hash-object ops/kyushu-hourly/refresh.py)" = f90e15c1b4d46d4d13d4330af599eba4ddadc41f
           python3 -E ops/kyushu-hourly/refresh.py test
           python3 -E ops/kyushu-hourly/freshness.py test
-      - name: Check all 13 public forecasts before scheduled refresh
+      - name: Check all 15 public forecasts before scheduled refresh
         id: freshness
         run: |
           set -euo pipefail
@@ -38,7 +38,7 @@ jobs:
           fi
           case "$due" in true|false) ;; *) exit 1 ;; esac
           echo "due=$due" >> "$GITHUB_OUTPUT"
-          if [ "$due" = false ]; then echo 'All 13 forecasts are current and less than 45 minutes old; no publication needed.'; fi
+          if [ "$due" = false ]; then echo 'All 15 forecasts are current and less than 45 minutes old; no publication needed.'; fi
       - name: Fetch and validate actual current JST forecast batch
         if: steps.freshness.outputs.due == 'true'
         id: prepare
@@ -54,7 +54,7 @@ jobs:
             if [ "$attempt" = 1 ]; then sleep 15; fi
           done
           exit 1
-      - name: Update 13 Kyushu JSON files only
+      - name: Update 15 Kyushu JSON files only
         if: >-
           github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.freshness.outputs.due == 'true'
         env:

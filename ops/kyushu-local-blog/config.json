@@ -16,9 +16,9 @@
     "ikuragahama": {"name": "伊倉ヶ浜", "region": "宮崎県北", "towns": "川南町・都農町・高鍋町", "spots": ["ikuragahama"], "art": "hills"},
     "umegahama": {"name": "梅ヶ浜", "region": "宮崎県南", "towns": "日南市（梅ヶ浜・油津・飫肥・鵜戸）", "spots": ["umegahama"], "art": "rocks"},
     "koigaura": {"name": "恋ヶ浦", "region": "宮崎県南", "towns": "串間市（恋ヶ浦・都井岬・市木・幸島）", "spots": ["koigaura"], "art": "lighthouse"},
-    "keya": {"name": "芥屋", "region": "福岡・佐賀", "towns": "糸島市（芥屋・志摩・二見ヶ浦・前原）", "spots": ["keya"], "art": "basalt"},
+    "keya": {"name": "芥屋", "region": "福岡・佐賀", "towns": "糸島市（芥屋・野北・志摩・二見ヶ浦・前原）", "spots": ["keya", "nokita"], "art": "basalt"},
     "mitoma": {"name": "三苫", "region": "福岡・佐賀", "towns": "福岡市東区（三苫・奈多・志賀島）・新宮町・古賀市", "spots": ["mitoma"], "art": "dunes"},
-    "hatsu": {"name": "波津", "region": "福岡・佐賀", "towns": "岡垣町・宗像市・遠賀町・芦屋町", "spots": ["hatsu"], "art": "harbor"},
+    "hatsu": {"name": "波津", "region": "福岡・佐賀", "towns": "岡垣町・宗像市（釣川河口）・遠賀町・芦屋町", "spots": ["hatsu", "tsurikawa"], "art": "harbor"},
     "tategami": {"name": "立神", "region": "福岡・佐賀", "towns": "唐津市（湊・呼子・唐津城・虹の松原）", "spots": ["tategami"], "art": "pillar"},
     "eguchihama": {"name": "江口浜", "region": "鹿児島", "towns": "日置市・いちき串木野市（吹上浜の北側）", "spots": ["eguchihama"], "art": "sunsetbeach"},
     "kyushu": {"name": "九州の海", "region": "九州", "towns": "九州の海沿い全域", "spots": [], "art": "coast"}
@@ -36,3 +36,4 @@
   "weekday_categories": {"1": "gourmet", "2": "town", "3": "event", "4": "culture", "5": "event", "6": "season", "7": "ocean"},
   "category_fallback_order": ["event", "season", "gourmet", "culture", "town", "ocean"]
 }
+

@@ -626,4 +626,3 @@ if __name__ == "__main__":
         # Never echo raw FTP responses that might include credentials
         print("Kyushu Surf Magazine failed: " + type(exc).__name__, file=sys.stderr)
         raise SystemExit(1)
-

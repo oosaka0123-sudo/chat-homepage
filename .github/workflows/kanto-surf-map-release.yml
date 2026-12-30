@@ -1,0 +1,51 @@
+name: Kanto surf map guarded release
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful kanto-surfer-ks Deploy run (current main)
+        required: true
+        type: string
+      source_sha:
+        description: Reviewed Kanto main commit
+        required: true
+        type: string
+      publish:
+        description: Publish the homepage surf map block only
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kanto-best9-lolipop-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded surf map release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 .github/scripts/kanto_surf_map_release.py
+      - name: Save backup and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanto-surf-map-backup
+          path: |
+            ${{ runner.temp }}/kanto-surf-map/backup/
+            ${{ runner.temp }}/kanto-surf-map/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7

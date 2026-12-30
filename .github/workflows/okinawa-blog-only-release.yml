@@ -8,7 +8,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [preflight, publish]
+        options: [preflight, publish, favicon-preflight, favicon-publish]
         default: preflight
         required: true
       approved_sha:
@@ -18,17 +18,17 @@ on:
       article_date:
         description: Current JST date of the approved weather article
         type: string
-        required: true
+        required: false
       bundle_blob:
         description: Git blob SHA of the approved exact three-file ZIP
         type: string
-        required: true
+        required: false
       bundle_sha256:
         description: SHA256 of the approved exact three-file ZIP
         type: string
-        required: true
+        required: false
       baseline_sha256:
-        description: Baseline hash printed in preflight (publish only)
+        description: Baseline hash printed by matching preflight (publish or favicon-publish)
         type: string
         required: false
 permissions:
@@ -45,8 +45,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -E ops/okinawa-blog-release/test_release.py
+      - run: python3 -E ops/okinawa-blog-release/test_favicon.py
       - name: Check scope and fetch approved ZIP
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'preflight' || inputs.mode == 'publish')
         env:
           GH_TOKEN: ${{ github.token }}
           APPROVED_SHA: ${{ inputs.approved_sha }}
@@ -70,7 +71,7 @@ jobs:
           esac
           gh api "repos/$GITHUB_REPOSITORY/git/blobs/$BLOB" --jq .content | base64 --decode > "$RUNNER_TEMP/os-blog.zip"
       - name: Preflight or publish only the approved Okinawa blog
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'preflight' || inputs.mode == 'publish')
         env:
           FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
@@ -79,6 +80,32 @@ jobs:
           BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
           BASELINE: ${{ inputs.baseline_sha256 }}
         run: python3 -E ops/okinawa-blog-release/release.py "$MODE" "$ARTICLE_DATE" "$RUNNER_TEMP/os-blog.zip" "$BASELINE"
+      - name: Verify approved icon-only scope
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'favicon-preflight' || inputs.mode == 'favicon-publish')
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          BASELINE: ${{ inputs.baseline_sha256 }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          grep -Fq 'public_files - blog' .github/workflows/okinawa-only-publish.yml
+          grep -Fq 'Wave deployment must not contain a blog directory.' .github/workflows/okinawa-only-publish.yml
+          case "$MODE" in
+            favicon-preflight) ;;
+            favicon-publish) [[ "$BASELINE" =~ ^[a-f0-9]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+      - name: Preflight or publish only existing weather blog icons
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'favicon-preflight' || inputs.mode == 'favicon-publish')
+        env:
+          FTP_USER: ${{ secrets.CHAT_FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+          BASELINE: ${{ inputs.baseline_sha256 }}
+        run: python3 -E ops/okinawa-blog-release/favicon.py "$MODE" "$BASELINE"
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
         with:

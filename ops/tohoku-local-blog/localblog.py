@@ -487,7 +487,7 @@ MENU_LINK = f'<div class="ts-mm-row"><a class="ts-mm-link" href="/local-blog/">{
 FOOTER_LINK = '<a href="/local-blog/">地域ブログ</a>'
 GUIDE_ROW_RE = re.compile(r'<div class="ts-mm-row"><a class="ts-mm-link" href="/guides/">.*?</a></div>', re.S)
 FOOTER_GUIDE_RE = re.compile(r'<a href="/guides/">サーフガイド</a>')
-ASSET_VER_RE = re.compile(r'(?:\.\./|\./|/)*(styles\.css|ts-scroll-motion\.css|ts-scroll-motion\.js)\?v=([0-9a-f]{6,40})"')
+ASSET_VER_RE = re.compile(r'(?:\.\./|\./|/)*(styles\.css|ts-scroll-motion\.css|ts-scroll-motion\.js|ts-share\.js)\?v=([0-9a-f]{6,40})"')
 RELATIVE_RE = re.compile(r'\b(href|src)="(?:\./|(?:\.\./)+)')
 INDEX_RE = re.compile(r'\b(href)="(/[^"#?]*?)index\.html(?=["#?])')
 UNSAFE_SHELL_RE = re.compile(r"<script|<iframe|<form|<object|<embed|<style|\son[a-z]+\s*=|javascript:", re.I)
@@ -514,8 +514,11 @@ def extract_shell(page: str) -> dict | None:
     if not hdr or not ftr:
         return None
     header, footer = _absolute(hdr.group(0)), _absolute(ftr.group(0))
-    if ('<details class="ts-menu">' not in header or "東北サーファーKS" not in header or 'href="/"' not in header
-            or 'aria-label="フッターメニュー"' not in footer or UNSAFE_SHELL_RE.search(header + footer)):
+    if ('<details class="ts-menu">' not in header
+            or ("東北サーファーTS" not in header and "東北サーファーKS" not in header)
+            or 'href="/"' not in header
+            or 'aria-label="フッターメニュー"' not in footer
+            or UNSAFE_SHELL_RE.search(header + footer)):
         return None
     if 'href="/local-blog/"' not in header:
         m = GUIDE_ROW_RE.search(header)
@@ -532,7 +535,8 @@ def extract_shell(page: str) -> dict | None:
         return None
     return {"header": header, "footer": footer, "extra": "",
             "css": versions["styles.css"], "motion_css": versions.get("ts-scroll-motion.css", ""),
-            "motion_js": versions.get("ts-scroll-motion.js", "")}
+            "motion_js": versions.get("ts-scroll-motion.js", ""),
+            "share_js": versions.get("ts-share.js", "")}
 
 
 def load_shell(path: str | Path | None = None, log=print) -> dict:
@@ -562,7 +566,7 @@ def _share() -> str:
 
 def _page(cfg: dict, shell: dict, title: str, description: str, canonical: str, body: str, version: str,
           og_image: str = "", og_type: str = "website") -> str:
-    og = (f'<meta property="og:type" content="{og_type}"><meta property="og:site_name" content="東北サーファーKS">'
+    og = (f'<meta property="og:type" content="{og_type}"><meta property="og:site_name" content="東北サーファーTS">'
           f'<meta property="og:title" content="{E(title)}"><meta property="og:description" content="{E(description)}">'
           f'<meta property="og:url" content="{E(canonical)}"><meta property="og:locale" content="ja_JP">')
     og += (f'<meta property="og:image" content="{E(og_image)}"><meta name="twitter:card" content="summary_large_image">'
@@ -575,6 +579,7 @@ def _page(cfg: dict, shell: dict, title: str, description: str, canonical: str, 
             f'<link rel="stylesheet" href="/styles.css?v={shell["css"]}">'
             + (f'<link rel="stylesheet" href="/ts-scroll-motion.css?v={shell["motion_css"]}">' if shell.get("motion_css") else "")
             + (f'<script defer src="/ts-scroll-motion.js?v={shell["motion_js"]}"></script>' if shell.get("motion_js") else "")
+            + (f'<script defer src="/ts-share.js?v={shell["share_js"]}"></script>' if shell.get("share_js") else "")
             + '<link rel="manifest" href="/ts-app-manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="/ts-app-180.png">'
             '<link rel="icon" type="image/svg+xml" sizes="any" href="/ts-favicon.svg">'
             + f'<link rel="stylesheet" href="/local-blog/local-blog.css?v={version}"><script src="/local-blog/local-blog.js?v={version}" defer></script>'
@@ -647,15 +652,15 @@ def render_index(posts: list[dict], cfg: dict, images: dict[str, bytes], version
     empty = '' if posts else '<p class="tlb-empty">最初の記事を準備しています。</p>'
     ids = ",".join(p["_id"] for p in posts)
     body = ('<div class="tlb">'
-            '<nav class="tlb-crumbs" aria-label="現在地"><a href="/">東北サーファーKS</a> › <span>地域ブログ</span></nav>'
-            '<section class="tlb-hero"><p class="tlb-kicker">TOHOKU SURFER KS · LOCAL</p><h1>東北の地域ブログ</h1>'
+            '<nav class="tlb-crumbs" aria-label="現在地"><a href="/">東北サーファーTS</a> › <span>地域ブログ</span></nav>'
+            '<section class="tlb-hero"><p class="tlb-kicker">TOHOKU SURFER TS · LOCAL</p><h1>東北の地域ブログ</h1>'
             '<p>東北6県・15地点のまわりの、イベント・グルメ・街の話題・季節の見どころを毎日1本お届けします。波情報ではなく、海上がりに寄れる地域の話題です。地域は「三陸・南部」「宮城」「福島・いわき」「日本海」の4つで絞り込めます。</p></section>'
             '<nav class="tlb-filters" aria-label="地域で絞り込む">' + buttons + "</nav>"
             '<p class="tlb-status" data-tlb-status role="status" aria-live="polite"></p>'
             f'<ul class="tlb-list" data-tlb-list data-ids="{E(ids)}">' + cards + "</ul>" + empty +
             '<p class="tlb-note">記事は公式サイト・自治体・観光協会のページで確かめた内容です。日時や料金は変わることがあるので、お出かけ前に各記事の出典で最新情報を確認してください。</p>'
             + _share() + "</div>")
-    page = _page(cfg, shell, "東北の地域ブログ｜イベント・グルメ・季節の話題｜東北サーファーKS",
+    page = _page(cfg, shell, "東北の地域ブログ｜イベント・グルメ・季節の話題｜東北サーファーTS",
                  "三沢・仙台新港・四倉・湯野浜など東北15地点のまわりの地域の話題。イベント、グルメ、街のニュース、季節の見どころを毎日1本。",
                  cfg["site"] + "/local-blog/", body, version)
 
@@ -725,7 +730,7 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
                     f'<ul class="tlb-list">{related}</ul></section>') if related else ""
     img = _image_url(post, images)
     body = ('<div class="tlb tlb-article-main">'
-            f'<nav class="tlb-crumbs" aria-label="現在地"><a href="/">東北サーファーKS</a> › <a href="/local-blog/">地域ブログ</a> › <span>{E(area["name"])}</span></nav>'
+            f'<nav class="tlb-crumbs" aria-label="現在地"><a href="/">東北サーファーTS</a> › <a href="/local-blog/">地域ブログ</a> › <span>{E(area["name"])}</span></nav>'
             '<article class="tlb-article">'
             f'<figure class="tlb-figure"><img src="{img}" alt="{E(area["name"])}の話題のイメージ" width="1200" height="675"></figure>'
             f'<p class="tlb-meta"><a class="tlb-tag" href="/local-blog/?region={region_slug}">#{E(area["region"])}</a>'
@@ -737,7 +742,7 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
             "</article>" + _writer() + _share() +
             '<p class="tlb-back"><a href="/local-blog/">地域ブログの一覧へ →</a></p>' + related_html + "</div>")
     og_image = cfg["site"] + img if img.endswith(".webp") else ""
-    return _page(cfg, shell, f'{post["title"]}｜東北の地域ブログ｜東北サーファーKS', post["description"],
+    return _page(cfg, shell, f'{post["title"]}｜東北の地域ブログ｜東北サーファーTS', post["description"],
                  f'{cfg["site"]}/local-blog/{post["_id"]}/', body, version, og_image, "article")
 
 

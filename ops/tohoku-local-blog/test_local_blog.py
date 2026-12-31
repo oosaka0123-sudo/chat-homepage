@@ -133,25 +133,25 @@ def build(posts, now, images=None, shell=None):
 
 
 def test_shell():
-    ok(SHELL["source"] == "saved" and SHELL["css"] and SHELL["motion_css"] and SHELL["motion_js"], "the saved header and footer copy loads")
+    ok(SHELL["source"] == "saved" and SHELL["css"] and SHELL["motion_css"] and SHELL["motion_js"] and SHELL["share_js"],
+       "the saved header and footer copy loads")
     h, f = SHELL["header"], SHELL["footer"]
     ok('href="../' not in h + f and 'href="./' not in h + f and "index.html" not in h + f, "links in the header and footer are absolute")
     ok(h.count('href="/local-blog/"') == 1 and lb.MENU_LINK in h, "menu: one 地域ブログ row")
     ok(h.index("サーフポイントガイド") < h.index(lb.MENU_LINK) < h.index("海の安全情報"), "menu: 地域ブログ after サーフポイントガイド")
-    ok(f.count('href="/local-blog/"') == 1 and '<a href="/guides/">サーフガイド</a>' + lb.FOOTER_LINK in f, "footer: 地域ブログ after サーフガイド")
-    ok('<details class="ts-menu">' in h and "東北サーファーKS" in h and 'aria-label="フッターメニュー"' in f, "the site's own header and footer")
+    ok('href="/profile/"' in h and "専属モデル" in h, "menu: 専属モデル link")
+    ok(f.count('href="/local-blog/"') == 1 and 'href="/guides/"' in f, "footer: one 地域ブログ link")
+    ok('<details class="ts-menu">' in h and "東北サーファーTS" in h and 'aria-label="フッターメニュー"' in f, "the site's own header and footer")
     ok("<script" not in h + f, "no script inside the copied header and footer")
     raw = lb.SHELL_FILE.read_text(encoding="utf-8")
-    # A live page that already carries the link (after the Tohoku site adds it) gives one link, not two.
-    with_link = raw.replace('サーフポイントガイド</a></div>', 'サーフポイントガイド</a></div><div class="ts-mm-row"><a class="ts-mm-link" href="../local-blog/">地域ブログ</a></div>', 1)
-    with_link = with_link.replace('<a href="../guides/index.html">サーフガイド</a>', '<a href="../guides/index.html">サーフガイド</a><a href="../local-blog/">地域ブログ</a>', 1)
-    again = lb.extract_shell(with_link)
+    # A live page that already carries the link gives one link, not two.
+    again = lb.extract_shell(raw)
     ok(again and again["header"].count('href="/local-blog/"') == 1 and again["footer"].count('href="/local-blog/"') == 1,
        "a live page that already has 地域ブログ is not given a second one")
     ok(lb.extract_shell("<html><body>broken</body></html>") is None, "a page without the site header is refused")
-    evil = raw.replace("<strong>東北サーファーKS</strong>", '<strong onclick="x()">東北サーファーKS</strong>', 1)
+    evil = raw.replace("<strong>東北サーファーTS</strong>", '<strong onclick="x()">東北サーファーTS</strong>', 1)
     ok(lb.extract_shell(evil) is None, "a header with an event handler is refused")
-    other = raw.replace("東北サーファーKS", "関東サーファーKS")
+    other = raw.replace("東北サーファーTS", "関東サーファーKS")
     ok(lb.extract_shell(other) is None, "another site's header is refused")
     with tempfile.TemporaryDirectory() as tmp:
         bad = Path(tmp) / "spots.html"
@@ -177,7 +177,8 @@ def test_build_gate_and_output():
             ok(raw.count(b'content="index,follow"') == 1 and b"noindex" not in raw, "generated pages are search-visible: " + path)
             ok(raw.count(b'href="/local-blog/"') >= 2, "menu and footer link: " + path)
             ok(b"<script>" not in raw, "no inline script: " + path)
-            ok(f'/styles.css?v={SHELL["css"]}'.encode() in raw and f'/ts-scroll-motion.js?v={SHELL["motion_js"]}'.encode() in raw, "site CSS and JS: " + path)
+            ok(f'/styles.css?v={SHELL["css"]}'.encode() in raw and f'/ts-scroll-motion.js?v={SHELL["motion_js"]}'.encode() in raw
+               and f'/ts-share.js?v={SHELL["share_js"]}'.encode() in raw, "site CSS and JS: " + path)
             ok(b'<main id="main" tabindex="-1">' in raw and b"<header>" in raw and b'aria-label="\xe3\x83\x95\xe3\x83\x83\xe3\x82\xbf\xe3\x83\xbc\xe3\x83\xa1\xe3\x83\x8b\xe3\x83\xa5\xe3\x83\xbc"' in raw,
                "site header and footer: " + path)
             ok("沖縄".encode() not in raw and "九州".encode() not in raw and "関東".encode() not in raw, "no other site's name: " + path)
@@ -190,7 +191,7 @@ def test_build_gate_and_output():
     for region, slug in CFG["regions"].items():
         if region != "東北全域":
             ok(f'?region={slug}"' in page and f"#{region}<" in page, "region tag button for " + region)
-    ok(f'data-ids="{p["_id"]}"' in page and "東北サーファーKS" in page, "list records the ids and uses the site name")
+    ok(f'data-ids="{p["_id"]}"' in page and "東北サーファーTS" in page, "list records the ids and uses the site name")
     post_page = after[f'local-blog/{p["_id"]}/index.html'].decode()
     ok('href="/spots/yotsukura/"' in post_page and 'href="/guides/yotsukura/"' in post_page, "post links to its spot and guide pages")
     ok('href="/local-blog/?region=fukushima">#福島・いわき</a>' in post_page, "post shows its region tag")
@@ -239,8 +240,9 @@ def test_every_area_svg():
 
 def test_asset_check():
     files = build([sample()], "2026-12-14T12:00:00+09:00")
-    live = {"styles.css", "ts-scroll-motion.css", "ts-scroll-motion.js", "ts-app-manifest.json", "ts-app-180.png", "ts-favicon.svg",
-            "index.html", "spots/index.html", "guides/index.html", "profile/index.html", "ts-install.html"}
+    live = {"styles.css", "ts-scroll-motion.css", "ts-scroll-motion.js", "ts-share.js", "ts-app-manifest.json", "ts-app-180.png", "ts-favicon.svg",
+            "index.html", "spots/index.html", "guides/index.html", "profile/index.html", "about/index.html", "contact/index.html", "privacy/index.html",
+            "ts-install.html"}
     live |= {f"spots/{s}/index.html" for s, _ in lb.SPOTS} | {f"guides/{s}/index.html" for s, _ in lb.SPOTS}
     ok(publish.missing_refs(files, files, lambda p: p in live) == {}, "every reference is live or uploaded: "
        + ", ".join(publish.missing_refs(files, files, lambda p: p in live)))

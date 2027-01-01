@@ -29,6 +29,16 @@ jobs:
         with:
           persist-credentials: false
       - run: bash ops/kyushu-keeper/test.sh
+      - name: Read-only cache probe of the public forecast
+        continue-on-error: true
+        run: |
+          u=https://kyushu.rss7.net/data/kizakihama.json
+          for url in "$u" "$u?probe=$(date +%s%N)"; do
+            echo "== $url"
+            curl -sS -D headers -o body --compressed "$url"
+            cat headers
+            grep -o '"retrieved":"[^"]*"' body
+          done
 
   keep:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

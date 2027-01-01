@@ -2,7 +2,7 @@
 """Publish the Kanto local blog (/blog/), model profile (/model/) and LINE community to Lolipop.
 
 Source: the newest successful Kanto Pages build of the current kanto-surfer-ks main.
-Scope: blog/** (post pages and each post's optional hero.webp illustration), model/index.html, three model photos, the share-button assets
+Scope: blog/** (post pages and each post's optional hero.webp illustration), model/index.html, three model photos and the profile-card portrait, the share-button assets
 (page-share.css/js), the app manifest these pages link (kanto.webmanifest) the
 optional line/index.html and media/line-community.jpg, and blog/model/LINE lines of sitemap.xml. Nothing else on the live site is read for writing or changed.
 
@@ -42,6 +42,8 @@ LINE_PAGE = "line/index.html"
 LINE_IMAGE = "media/line-community.jpg"
 MODEL_PAGE = "model/index.html"
 MODEL_PHOTOS = ("media/model-cafe.jpg", "media/model-sea.jpg", "media/model-wax.jpg")
+# Transparent cut-out on the profile card (kanto-surfer-ks PR #215).
+MODEL_PORTRAIT = "media/model-portrait-front.webp"
 SHARE_ASSETS = ("page-share.css", "page-share.js")
 MANIFEST = "kanto.webmanifest"
 ICON = re.compile(r"/app-icons/icon-\d{2,4}\.png")
@@ -61,7 +63,7 @@ def need(condition, message):
 def managed_rel(rel):
     """Only these remote paths may ever be written by this publisher."""
     return (rel in (BLOG_INDEX, MODEL_PAGE, LINE_PAGE, LINE_IMAGE, SITEMAP) or rel in MODEL_PHOTOS
-            or rel in SHARE_ASSETS or rel == MANIFEST or POST.fullmatch(rel) is not None
+            or rel == MODEL_PORTRAIT or rel in SHARE_ASSETS or rel == MANIFEST or POST.fullmatch(rel) is not None
             or HERO.fullmatch(rel) is not None)
 
 
@@ -93,7 +95,7 @@ def read_source(run):
         for m in archive.getmembers():
             rel = m.name[2:] if m.name.startswith("./") else m.name
             if (rel.startswith("blog/") or rel in (MODEL_PAGE, LINE_PAGE, LINE_IMAGE, SITEMAP) or rel in MODEL_PHOTOS
-                    or rel in SHARE_ASSETS or rel == MANIFEST):
+                    or rel == MODEL_PORTRAIT or rel in SHARE_ASSETS or rel == MANIFEST):
                 if m.isdir():
                     continue
                 need(m.isfile(), "Unexpected non-file in Pages artifact: " + rel)
@@ -144,6 +146,9 @@ def validate_source(files):
         need('"@type":"BlogPosting"' in text, "Post lacks BlogPosting data: " + rel)
     for rel in MODEL_PHOTOS:
         need(rel in files and files[rel][:3] == b"\xff\xd8\xff", "Missing or non-JPEG model photo: " + rel)
+    portrait = files.get(MODEL_PORTRAIT, b"")
+    need(1000 <= len(portrait) <= MAX_HERO and portrait[:4] == b"RIFF" and portrait[8:12] == b"WEBP",
+         "Missing, oversized or non-WebP model portrait")
     for rel in SHARE_ASSETS:
         need(rel in files and files[rel].startswith(b"/*") and b"\0" not in files[rel],
              "Missing or unexpected share asset: " + rel)
@@ -243,7 +248,7 @@ def withdrawn_page():
 def plan(files, post_urls, live_sitemap):
     """Stage every managed path. Returns {rel: bytes}."""
     stage = {BLOG_INDEX: files[BLOG_INDEX], MODEL_PAGE: files[MODEL_PAGE]}
-    for rel in MODEL_PHOTOS + SHARE_ASSETS + (MANIFEST,):
+    for rel in MODEL_PHOTOS + (MODEL_PORTRAIT,) + SHARE_ASSETS + (MANIFEST,):
         stage[rel] = files[rel]
     for url in post_urls:
         stage[url[len(BASE):] + "index.html"] = files[url[len(BASE):] + "index.html"]
@@ -270,7 +275,7 @@ def plan(files, post_urls, live_sitemap):
 def upload_order(rels):
     """Content first, then the blog index, the sitemap last."""
     def rank(rel):
-        if rel in SHARE_ASSETS or rel in (LINE_IMAGE, MANIFEST) or HERO.fullmatch(rel):
+        if rel in SHARE_ASSETS or rel in (LINE_IMAGE, MODEL_PORTRAIT, MANIFEST) or HERO.fullmatch(rel):
             return 0
         return {LINE_PAGE: 1, BLOG_INDEX: 3, SITEMAP: 4}.get(rel, 2)
 

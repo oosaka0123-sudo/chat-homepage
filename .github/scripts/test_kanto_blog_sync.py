@@ -31,6 +31,7 @@ MANIFEST_OK = b'{"start_url":"/","scope":"/","icons":[{"src":"/app-icons/icon-19
 
 def source(slugs):
     files = {s.BLOG_INDEX: page(B + "blog/"), s.MODEL_PAGE: page(B + "model/")}
+    files[s.MODEL_PORTRAIT] = b"RIFF" + b"\0" * 4 + b"WEBP" + b"x" * 2000
     for rel in s.MODEL_PHOTOS:
         files[rel] = JPEG
     for rel in s.SHARE_ASSETS:
@@ -84,6 +85,8 @@ def test_validate():
     rejected(s.validate_source, bad)
     bad = dict(files); bad[f"blog/{one}/index.html"] = page(B + "blog/other/")
     rejected(s.validate_source, bad)
+    bad = dict(files); bad[s.MODEL_PORTRAIT] = b"GIF89a"
+    rejected(s.validate_source, bad)
     bad = dict(files); bad["media/model-sea.jpg"] = b"GIF89a"
     rejected(s.validate_source, bad)
     bad = dict(files); bad[s.SITEMAP] = sitemap(LIVE_BASE + [B + "model/", B + "blog/"])
@@ -126,7 +129,7 @@ def test_sitemap_and_plan():
     out2 = s.patch_sitemap(out, [B + f"blog/{b}/", B + f"blog/{a}/"])
     assert s.sitemap_urls(out2)[:len(LIVE_BASE)] == LIVE_BASE
     stage = s.plan(source([a, b]), [B + f"blog/{b}/", B + f"blog/{a}/"], out)
-    assert set(stage) == {s.BLOG_INDEX, s.MODEL_PAGE, s.SITEMAP, *s.MODEL_PHOTOS, *s.SHARE_ASSETS, s.MANIFEST,
+    assert set(stage) == {s.BLOG_INDEX, s.MODEL_PAGE, s.SITEMAP, *s.MODEL_PHOTOS, s.MODEL_PORTRAIT, *s.SHARE_ASSETS, s.MANIFEST,
                           f"blog/{a}/index.html", f"blog/{b}/index.html"}
     withimg = source([a, b]); withimg[f"blog/{a}/hero.webp"] = WEBP
     stage = s.plan(withimg, [B + f"blog/{b}/", B + f"blog/{a}/"], out)

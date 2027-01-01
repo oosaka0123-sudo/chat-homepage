@@ -149,73 +149,76 @@ def public_read(conn,path,optional=False):
     require(web(path,optional)==raw,'FTP and HTTPS differ: '+path)
     return raw
 
+
+SYNC_PAGE='spots/kugenuma/index.html'
+SYNC_OLD='ks-graphs-app-a1a24bc6ab14.js'
+SYNC_NEW='ks-graphs-app-57dbd26e5db0.js'
+SYNC_OLD_SHA='a1a24bc6ab1461c70cebd20d093d3fd49ef1994aa24137b7c50361e8a20b4447'
+SYNC_NEW_SHA='57dbd26e5db02763da011392ef639a843496d3f9dd66b5cc0d5c921827b32e1e'
+
+def full_sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def sync_candidate(raw):
+    require(raw.count(b'data-default-spot="kugenuma"')==1 and raw.count(b'id="ks-graphs"')==1,
+            'Unexpected Kugenuma graph markup')
+    old=b'<script defer src="/'+SYNC_OLD.encode()+b'"></script>'
+    new=b'<script defer src="/'+SYNC_NEW.encode()+b'"></script>'
+    if raw.count(new)==1 and raw.count(old)==0:
+        return raw
+    require(raw.count(old)==1 and raw.count(new)==0,'Unexpected Kugenuma graph script reference')
+    changed=one_replace(raw,old,new)
+    require(one_replace(changed,new,old)==raw,'Non-script content changed')
+    return changed
+
+def sync_self_test():
+    page=b'<main data-default-spot="kugenuma"><div id="ks-graphs"></div><script defer src="/'+SYNC_OLD.encode()+b'"></script><p>keep</p></main>'
+    after=sync_candidate(page)
+    require(after!=page and sync_candidate(after)==after,'Idempotence failed')
+    for bad in (page+page,page.replace(b'kugenuma',b'taito'),page.replace(SYNC_OLD.encode(),b'unknown.js')):
+        try: sync_candidate(bad)
+        except RuntimeError: continue
+        raise RuntimeError('Unsafe Kugenuma fixture accepted')
+
+def sync_kugenuma(mode,new_source):
+    require(full_sha(new_source)==SYNC_NEW_SHA,'Pinned source graph app changed')
+    with ftp() as conn:
+        old_asset=public_read(conn,SYNC_OLD)
+        new_asset=public_read(conn,SYNC_NEW)
+        require(full_sha(old_asset)==SYNC_OLD_SHA and new_asset==new_source,'Published graph assets are not the reviewed versions')
+        before=public_read(conn,SYNC_PAGE)
+        after=sync_candidate(before)
+        baseline=full_sha(before)
+        print('Kugenuma baseline SHA-256: '+baseline,flush=True)
+        print('Kugenuma target SHA-256: '+full_sha(after),flush=True)
+        print('Kugenuma writes: '+str(int(before!=after)),flush=True)
+        if mode=='kugenuma-preflight': return
+        expected='785e855dce0d6c8cc0a9a9f0be5329a7cc6139b2a7aace945dfa2b2b7d602b6a'
+        require(re.fullmatch('[0-9a-f]{64}',expected) is not None and baseline==expected,'Baseline changed; rerun preflight')
+        if before==after: return
+        require(public_read(conn,SYNC_PAGE)==before,'Concurrent edit; stop')
+        try:
+            put(conn,SYNC_PAGE,after)
+            verify_web(SYNC_PAGE,after)
+            require(public_read(conn,SYNC_NEW)==new_asset and public_read(conn,SYNC_OLD)==old_asset,'Graph asset changed during release')
+            print('PUBLISH OK: only Kugenuma script reference changed, FTP/HTTPS match',flush=True)
+        except Exception:
+            with ftp() as rollback:
+                current=get(rollback,SYNC_PAGE)
+                if current==after: put(rollback,SYNC_PAGE,before)
+                require(public_read(rollback,SYNC_PAGE)==before,'Rollback mismatch or concurrent edit')
+            print('Kugenuma rollback verified',flush=True)
+            raise
+
 def main():
     self_test()
+    sync_self_test()
     if sys.argv[1:]==['--self-test']:return
     mode=os.environ['MODE']
     require(mode in ('preflight','publish'),'Bad mode')
     require(os.environ['GITHUB_REF']=='refs/heads/main' and os.environ['APPROVED_SHA']==os.environ['GITHUB_SHA'],'Expected approved main')
     base,new,markup,css,js=assets()
-    protected=('index.html','app.js','styles.css')
-    before={};after={};new_assets={}
-    css_path='ks-graphs-'+short(css)+'.css'
-    js_path='ks-graphs-'+short(js)+'.js'
-    new_assets.update({css_path:css,js_path:js})
-    with ftp() as conn:
-        keep={p:public_read(conn,p) for p in protected}
-        require(keep['app.js']==base,'Shared production app differs from approved baseline')
-        for slug in SPOTS:
-            path=f'spots/{slug}/index.html'
-            raw=public_read(conn,path)
-            _,old_path=app_tag(raw,slug)
-            old=keep['app.js'] if old_path=='app.js' else public_read(conn,old_path)
-            app=variant(old,base,new)
-            app_path='ks-graphs-app-'+short(app)+'.js'
-            new_assets[app_path]=app
-            before[path]=raw
-            after[path]=transform(raw,slug,markup,css_path,js_path,app_path)
-        for path,data in new_assets.items():
-            old=public_read(conn,path,optional=True)
-            require(old is None or old==data,'Asset name collision: '+path)
-            before[path]=old
-        after={**new_assets,**after}
-        backup=pathlib.Path('graph-rollback')
-        backup.mkdir(exist_ok=True)
-        for path,raw in before.items():
-            if raw is not None:
-                dest=backup/path
-                dest.parent.mkdir(parents=True,exist_ok=True)
-                dest.write_bytes(raw)
-        (backup/'manifest.json').write_text(json.dumps({p:{'before':short(before[p]) if before[p] is not None else None,'after':short(after[p])} for p in after},indent=2))
-        print(f'PREFLIGHT OK: 9 pages + {len(new_assets)} versioned graph assets; shared app, CSS, data, blogs and homepage untouched',flush=True)
-        if mode=='preflight':return
-        touched=[]
-        try:
-            for path,data in after.items():
-                require(get(conn,path,optional=True)==before[path],'Concurrent edit: '+path)
-                if before[path]==data:continue
-                touched.append(path)
-                put(conn,path,data)
-            for path,data in after.items():verify_web(path,data)
-            for path,data in keep.items():verify_web(path,data)
-            print('PUBLISH OK: all 9 graph pages and versioned assets verified byte-for-byte',flush=True)
-        except Exception:
-            failures=[]
-            with ftp() as rollback:
-                for path in reversed(touched):
-                    try:
-                        current=get(rollback,path,optional=True)
-                        if current==after[path]:
-                            if before[path] is None:
-                                # Leave new assets if any dependent page could not be restored.
-                                require(not failures,'Dependent page rollback failed; asset retained')
-                                rollback.delete(ROOT+path)
-                            else:put(rollback,path,before[path])
-                        require(get(rollback,path,optional=True)==before[path],'Rollback mismatch: '+path)
-                    except Exception:failures.append(path)
-            print('Rollback '+('incomplete: '+', '.join(failures) if failures else 'verified via FTP'),flush=True)
-            raise
-
+    return sync_kugenuma('kugenuma-'+mode,new)
 if __name__=='__main__':
     try:main()
     except Exception as exc:

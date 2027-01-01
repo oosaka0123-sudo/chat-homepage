@@ -193,7 +193,7 @@ def sync_kugenuma(mode,new_source):
         print('Kugenuma target SHA-256: '+full_sha(after),flush=True)
         print('Kugenuma writes: '+str(int(before!=after)),flush=True)
         if mode=='kugenuma-preflight': return
-        expected='785e855dce0d6c8cc0a9a9f0be5329a7cc6139b2a7aace945dfa2b2b7d602b6a'
+        expected='e76bcf50696e4ad87a7dbb6b1ef758f2349280fbf87b47991b75e0903ddc9a3c'
         require(re.fullmatch('[0-9a-f]{64}',expected) is not None and baseline==expected,'Baseline changed; rerun preflight')
         if before==after: return
         require(public_read(conn,SYNC_PAGE)==before,'Concurrent edit; stop')

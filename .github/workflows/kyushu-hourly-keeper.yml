@@ -1,0 +1,48 @@
+name: Kyushu forecast keeper
+
+# 止めるときは Actions 画面でこのワークフローを Disable する。
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ops/kyushu-keeper/**', '.github/workflows/kyushu-hourly-keeper.yml']
+  push:
+    branches: [main]
+    paths: ['ops/kyushu-keeper/**', '.github/workflows/kyushu-hourly-keeper.yml']
+  schedule:
+    - cron: '11 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('kyushu-keeper-pr-{0}', github.event.pull_request.number) || 'kyushu-hourly-keeper' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ops/kyushu-keeper/test.sh
+
+  keep:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ops/kyushu-keeper/keeper.sh
+      - name: Hand over to the next keeper
+        run: gh workflow run kyushu-hourly-keeper.yml --ref main

@@ -16,6 +16,14 @@ on:
         description: Exact chat-homepage main commit
         required: true
         type: string
+      approved_baseline:
+        description: Exact Kugenuma baseline SHA-256 from current preflight (publish only)
+        required: false
+        type: string
+      approved_target:
+        description: Exact Kugenuma target SHA-256 from current preflight (publish only)
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -43,6 +51,8 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           APPROVED_SHA: ${{ inputs.approved_sha }}
+          APPROVED_BASELINE: ${{ inputs.approved_baseline }}
+          APPROVED_TARGET: ${{ inputs.approved_target }}
           FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
         run: |

@@ -73,5 +73,16 @@
     "http_status": 200,
     "note": "ok",
     "completed_at": "2027-01-02T05:27:59+00:00"
+  },
+  "run:53254230028": {
+    "run_id": "53254230028",
+    "run_attempt": 1,
+    "post_id": "2026-12-21-ogimi-michinoeki-shikwasa",
+    "model": "gemini-3.1-flash-lite-image",
+    "month": "2027-01",
+    "status": "reserved",
+    "calls": 0,
+    "est_usd": 0.0336,
+    "reserved_at": "2027-01-02T14:28:39+09:00"
   }
 }

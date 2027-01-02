@@ -155,9 +155,13 @@
     "post_id": "2026-12-16-kunigami-asmui-hikes",
     "model": "gemini-3.1-flash-lite-image",
     "month": "2027-01",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "est_usd": 0.0336,
-    "reserved_at": "2027-01-02T14:32:40+09:00"
+    "reserved_at": "2027-01-02T14:32:40+09:00",
+    "called_at": "2027-01-02T14:32:41+09:00",
+    "http_status": 200,
+    "note": "ok",
+    "completed_at": "2027-01-02T05:32:46+00:00"
   }
 }

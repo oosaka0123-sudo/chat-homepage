@@ -148,5 +148,16 @@
     "http_status": 200,
     "note": "ok",
     "completed_at": "2027-01-02T05:31:39+00:00"
+  },
+  "run:53254590637": {
+    "run_id": "53254590637",
+    "run_attempt": 1,
+    "post_id": "2026-12-16-kunigami-asmui-hikes",
+    "model": "gemini-3.1-flash-lite-image",
+    "month": "2027-01",
+    "status": "reserved",
+    "calls": 0,
+    "est_usd": 0.0336,
+    "reserved_at": "2027-01-02T14:32:40+09:00"
   }
 }

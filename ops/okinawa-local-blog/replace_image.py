@@ -206,11 +206,29 @@ def reserve_run(
     }
 
 
-def build_request_body(prompt: str) -> bytes:
-    """Standard single-image 16:9 request body (no reference uploads, no hidden retries)."""
+def build_request_body(prompt: str, ref_paths: list[Path] | None = None) -> bytes:
+    """Single-image 16:9 request body with optional reference images (max 3)."""
+    import base64
+
+    parts: list[dict] = []
+    refs = list(ref_paths or [])
+    if len(refs) > 3:
+        raise ValueError("at most 3 reference images are supported")
+    mime_map = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    for ref in refs:
+        if not ref.is_file():
+            raise ValueError(f"reference image not found: {ref.name}")
+        mime = mime_map.get(ref.suffix.lower())
+        if not mime:
+            raise ValueError(f"unsupported reference image type: {ref.suffix}")
+        raw = ref.read_bytes()
+        if len(raw) > 8_000_000:
+            raise ValueError(f"reference image too large: {ref.name}")
+        parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(raw).decode("ascii")}})
+    parts.append({"text": prompt})
     return json.dumps(
         {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {
                 "responseModalities": ["IMAGE"],
                 "imageConfig": {"aspectRatio": "16:9"},
@@ -327,6 +345,24 @@ def plan_report(
     }
 
 
+def compose_with_overlay(raw_img: bytes, title: str, badge: str, position: str) -> bytes:
+    """Composite title & badge overlay using compose_webp.py into a 1200x675 WebP."""
+    import tempfile
+    import compose_webp
+
+    clean_title = title.replace("\\n", "\n")
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "src.png"
+        dst = Path(td) / "out.webp"
+        from PIL import Image
+        import io as _io
+
+        with Image.open(_io.BytesIO(raw_img)) as im:
+            im.convert("RGB").save(src, "PNG")
+        compose_webp.compose(src, dst, clean_title, badge, position, None)
+        return dst.read_bytes()
+
+
 def generate_and_replace(
     pid: str,
     model: str,
@@ -336,6 +372,10 @@ def generate_and_replace(
     run_id: str | None = None,
     api_key_for_scrub: str = "",
     monthly_limit: int = DEFAULT_MONTHLY_LIMIT,
+    ref_paths: list[Path] | None = None,
+    title: str = "",
+    badge: str = "",
+    position: str = "top-left",
 ) -> dict:
     """Call API strictly once; if run_id is supplied, enforce a fresh reservation in replace-ledger.json."""
     target = images_dir / f"{pid}.webp"
@@ -371,7 +411,8 @@ def generate_and_replace(
         save_ledger(images_dir, ledger)  # record call BEFORE making the network request
 
     try:
-        status, answer = call(build_request_body(prompt))
+        req_body = build_request_body(prompt, ref_paths=ref_paths)
+        status, answer = call(req_body)
     except Exception:  # noqa: BLE001
         status, answer = 0, b""
 
@@ -401,7 +442,10 @@ def generate_and_replace(
 
     try:
         raw_img = existing_image.extract(answer)
-        webp = to_site_webp(raw_img)
+        if title.strip():
+            webp = compose_with_overlay(raw_img, title.strip(), badge.strip(), position)
+        else:
+            webp = to_site_webp(raw_img)
         w, h, size = verify_webp_bytes(webp)
     except Exception as exc:  # noqa: BLE001
         return finalize(
@@ -448,6 +492,8 @@ def generate_and_replace(
             "model_label": meta["label"],
             "estimated_cost_usd": meta["est_usd_1k"],
             "estimated_cost_jpy_note": meta["est_jpy_note"],
+            "refs_used": len(ref_paths or []),
+            "overlay_title": bool(title.strip()),
             "width": w,
             "height": h,
             "bytes": size,
@@ -466,6 +512,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--post", required=True, help="Target post ID (YYYY-MM-DD-slug)")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="Allowlisted Gemini image model")
     ap.add_argument("--prompt", default="", help="Prompt text (or pass via IMAGE_PROMPT env var)")
+    ap.add_argument("--ref", action="append", default=[], help="Reference image path (max 3)")
+    ap.add_argument("--badge", default="", help="Optional overlay badge text")
+    ap.add_argument("--title", default="", help="Optional overlay title text (\\n for line break)")
+    ap.add_argument(
+        "--position",
+        choices=("top-left", "top-right", "bottom-left", "bottom-right"),
+        default="top-left",
+        help="Overlay corner",
+    )
     ap.add_argument("--run-id", default="", help="Unique workflow run ID for duplicate-billing guard")
     ap.add_argument("--run-attempt", type=int, default=1, help="Workflow run attempt (must be 1)")
     ap.add_argument("--monthly-limit", type=int, default=DEFAULT_MONTHLY_LIMIT, help="Max images per month")
@@ -474,6 +529,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     prompt = args.prompt or os.environ.get("IMAGE_PROMPT", "")
+    title = args.title or os.environ.get("OVERLAY_TITLE", "")
+    badge = args.badge or os.environ.get("OVERLAY_BADGE", "")
+    ref_paths = [Path(p) for p in args.ref]
+
     cfg = localblog.load_config()
     posts, _ = localblog.load_posts(args.dir)
     posts = localblog.valid_posts(posts, cfg, log=lambda m: print(m, file=sys.stderr))
@@ -487,6 +546,8 @@ def main(argv: list[str] | None = None) -> int:
     images_dir = Path(args.images)
     if args.command == "dry-run":
         report = plan_report(pid, model, clean_prompt, images_dir, monthly_limit=args.monthly_limit)
+        report["refs_used"] = len(ref_paths)
+        report["overlay_title"] = bool(title.strip())
         out = json.dumps(report, ensure_ascii=False, indent=2)
         if args.report:
             Path(args.report).write_text(out + "\n", encoding="utf-8")
@@ -533,6 +594,10 @@ def main(argv: list[str] | None = None) -> int:
         run_id=args.run_id or None,
         api_key_for_scrub=api_key,
         monthly_limit=args.monthly_limit,
+        ref_paths=ref_paths,
+        title=title,
+        badge=badge,
+        position=args.position,
     )
     out = json.dumps(report, ensure_ascii=False, indent=2)
     if args.report:

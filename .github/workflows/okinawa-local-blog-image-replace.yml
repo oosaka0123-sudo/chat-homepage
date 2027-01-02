@@ -222,8 +222,29 @@ jobs:
           git commit -m "local-blog: replace hero image for ${POST_ID} (${MODEL})"
           git push origin "HEAD:refs/heads/${BRANCH}"
           META="$(cat "$RUNNER_TEMP/result.json")"
-          gh pr create \
+          PR_BODY="$(printf '沖縄サーファーOS 地域ブログのヒーロー画像（1記事・1枚限定）を差し替える PR です。\n\n- 対象記事: `%s`\n- モデル: `%s`\n- 自動再試行: なし（1回のみ・リダイレクト禁止）\n- 重複課金防止: `replace-ledger.json` に `run_id` を記録済み\n- 本番反映: この PR をマージ後、既存の定期同期または `okinawa-local-blog.yml` の引数なし実行で反映されます\n\n```json\n%s\n```\n' "$POST_ID" "$MODEL" "$META")"
+          set +e
+          PR_OUT="$(gh pr create \
             --base "$CONTENT_BRANCH" \
             --head "$BRANCH" \
             --title "local-blog: ${POST_ID} の画像を差し替え (${MODEL})" \
-            --body "$(printf '沖縄サーファーOS 地域ブログのヒーロー画像（1記事・1枚限定）を差し替える PR です。\n\n- 対象記事: `%s`\n- モデル: `%s`\n- 自動再試行: なし（1回のみ・リダイレクト禁止）\n- 重複課金防止: `replace-ledger.json` に `run_id` を記録済み\n- 本番反映: この PR をマージ後、既存の定期同期または `okinawa-local-blog.yml` の引数なし実行で反映されます\n\n```json\n%s\n```\n' "$POST_ID" "$MODEL" "$META")"
+            --body "$PR_BODY" 2>&1)"
+          PR_RC=$?
+          set -e
+          if [ "$PR_RC" -eq 0 ]; then
+            echo "PR created: $PR_OUT"
+            echo "### 作成した PR" >> "$GITHUB_STEP_SUMMARY"
+            echo "$PR_OUT" >> "$GITHUB_STEP_SUMMARY"
+          elif printf '%s' "$PR_OUT" | grep -q "not permitted to create or approve pull requests"; then
+            COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/${CONTENT_BRANCH}...${BRANCH}?expand=1"
+            echo "::warning::画像ブランチは正常に push されましたが、リポジトリ設定により Actions からの PR 自動作成が許可されていません。以下のURLからPRを作成してください: ${COMPARE_URL}"
+            {
+              echo "### PR 自動作成スキップ（画像ブランチ push 済み）"
+              echo "リポジトリ設定（Allow GitHub Actions to create and approve pull requests）がオフのため、自動起票のみスキップしました。追加課金は不要です。"
+              echo "- 画像ブランチ: \`${BRANCH}\`"
+              echo "- PR 作成リンク: ${COMPARE_URL}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::PR 作成に失敗しました: $PR_OUT"
+            exit 1
+          fi

@@ -5,8 +5,8 @@ script compares it with the files on FTPS and uploads only what changed. Other r
 touched: the FTPS root is fixed to /tohoku and every URL checked is on tohoku.rss7.net.
 
     python3 -E deploy.py test
-    python3 -E deploy.py preflight --site DIR [--scope auto|full|forecast|contact-static] [--log FILE]
-    python3 -E deploy.py publish   --site DIR [--scope auto|full|forecast|contact-static] [--log FILE]
+    python3 -E deploy.py preflight --site DIR [--scope auto|full|forecast|contact-static|profile-static] [--log FILE]
+    python3 -E deploy.py publish   --site DIR [--scope auto|full|forecast|contact-static|profile-static] [--log FILE]
     python3 -E deploy.py selftest  [--log FILE]
     python3 -E deploy.py digest    --site DIR [--manifest FILE]   # prints the build digest (publish --expect-digest)
 
@@ -29,6 +29,7 @@ scope forecast (the hourly wave-forecast refresh, tohoku-forecast-refresh.yml): 
           and listed in the log, so the two scheduled jobs never block each other.
           In scope auto the forecast-owned files are skipped the same way (the CMS build has no forecasts).
 scope contact-static (manual only): repairs the five information/contact static files without touching the forecast or article jobs.
+scope profile-static (manual only): updates only the existing profile/index.html, with a pinned live baseline.
 scope full (manual run by the owner): any built file may change, robots.txt still never changes here.
 Dotfiles in the build (.htaccess and other server rules) are skipped: they are delivered by hand only.
 Nothing is ever deleted on the server except a file this run created and then rolled back.
@@ -63,6 +64,7 @@ AUTO_LIMIT = 20
 FORECAST_LIMIT = 40
 FORECAST_RE = re.compile(r"spots/[a-z0-9]+(?:-[a-z0-9]+)*/index\.html|data/forecast/[a-z0-9]+(?:-[a-z0-9]+)*\.json")
 NEVER = {"robots.txt"}
+PROFILE_STATIC = "profile/index.html"
 CONTACT_STATIC = ("ts-contact.js", "about/index.html", "privacy/index.html", "contact/thanks.html", "contact/index.html")
 
 
@@ -139,6 +141,10 @@ def plan(files, remote, scope):
         outside = [rel for rel in changed if not in_auto_scope(rel)]
         require(not outside, "changes outside the daily scope need a manual full run: " + ", ".join(outside[:10]))
         require(len(changed) <= AUTO_LIMIT, f"{len(changed)} files changed; the daily limit is {AUTO_LIMIT}")
+    if scope == "profile-static":
+        require(PROFILE_STATIC in files, "profile-static build lacks profile/index.html")
+        require(remote.get(PROFILE_STATIC) is not None, "existing production profile is missing")
+        return [PROFILE_STATIC] if PROFILE_STATIC in changed else []
     if scope == "contact-static":
         require(set(CONTACT_STATIC).issubset(files), "contact-static build lacks required files")
         return [rel for rel in CONTACT_STATIC if rel in changed]  # JS and completion page before form
@@ -251,7 +257,7 @@ class Server:
         self.ftp.delete(rel)
 
 
-def deliver(files, server, mode, scope, get=https_get, say=print, expect_digest=None):
+def deliver(files, server, mode, scope, get=https_get, say=print, expect_digest=None, profile_baseline=None):
     """Returns a log dict. Raises Stop (after rollback) on failure. Nothing is read or written on the server
     when expect_digest is given and the build differs from it."""
     digest = check_pin(files, expect_digest)
@@ -260,6 +266,15 @@ def deliver(files, server, mode, scope, get=https_get, say=print, expect_digest=
     entry = {"mode": mode, "scope": scope, "site_digest": digest, "changed": [
         {"path": rel, "new": remote[rel] is None, "sha256": sha(files[rel])} for rel in todo]}
     skipped = sorted(rel for rel in files if remote.get(rel) != files[rel] and rel not in todo)
+    if scope == "profile-static":
+        # Refuse to create or overwrite a profile whose reviewed live bytes changed.
+        baseline = sha(remote[PROFILE_STATIC])
+        entry["profile_baseline"] = baseline
+        check_public(PROFILE_STATIC, remote[PROFILE_STATIC], get)
+        if mode == "publish":
+            require(DIGEST_RE.fullmatch(profile_baseline or ""), "profile-static publish requires profile_baseline from preflight")
+            require(baseline == profile_baseline, "production profile changed since preflight; run preflight again")
+        say("Profile baseline SHA-256: " + baseline)
     if skipped:
         entry["skipped_other_job"] = skipped
     say(f"PREFLIGHT: {len(files)} built files, {len(todo)} to upload ({scope} scope).")
@@ -397,6 +412,48 @@ def test():
         raise AssertionError("missing contact files must stop")
     except Stop:
         pass
+    # Profile-only delivery must never write home, articles, CSS, forecast or assets.
+    old = dict(built, **{PROFILE_STATIC: b"<html>old profile</html>", "profile/cafe.webp": b"old photo"})
+    profile = dict(new, **{PROFILE_STATIC: b"<html>new profile</html>",
+                           "profile/cafe.webp": b"new photo", "styles.css": b"body{color:red}",
+                           "spots/misawa/index.html": b"unwanted forecast"})
+    ftp = FakeFTP(old)
+    pre = deliver(profile, ftp, "preflight", "profile-static", http(ftp), quiet)
+    assert ftp.ops == [] and [x["path"] for x in pre["changed"]] == [PROFILE_STATIC]
+    assert pre["profile_baseline"] == sha(old[PROFILE_STATIC])
+    for bad in (None, "0" * 64, "bad"):
+        try:
+            deliver(profile, ftp, "publish", "profile-static", http(ftp), quiet, profile_baseline=bad)
+            raise AssertionError("missing or stale profile baseline must stop")
+        except Stop:
+            assert ftp.ops == [] and ftp.files == old
+    try:
+        deliver(profile, ftp, "publish", "profile-static", lambda rel: (200, "text/html", b"stale"), quiet,
+                profile_baseline=pre["profile_baseline"])
+        raise AssertionError("profile HTTPS baseline mismatch must stop")
+    except Stop:
+        assert ftp.ops == [] and ftp.files == old
+    log = deliver(profile, ftp, "publish", "profile-static", http(ftp), quiet,
+                  expect_digest=site_digest(profile), profile_baseline=pre["profile_baseline"])
+    assert ftp.ops == ["write " + PROFILE_STATIC]
+    assert ftp.files == dict(old, **{PROFILE_STATIC: profile[PROFILE_STATIC]})
+    assert {"index.html", "styles.css", "profile/cafe.webp", "spots/misawa/index.html"}.issubset(log["skipped_other_job"])
+    for missing_build, missing_live in ((built, old), (profile, built)):
+        ftp = FakeFTP(missing_live)
+        try:
+            deliver(missing_build, ftp, "preflight", "profile-static", http(ftp), quiet)
+            raise AssertionError("missing profile must stop")
+        except Stop:
+            assert ftp.ops == []
+    ftp = FakeFTP(old)
+    def stale_after_write(rel):
+        return (200, "text/html", b"stale") if ftp.ops else http(ftp)(rel)
+    try:
+        deliver(profile, ftp, "publish", "profile-static", stale_after_write, quiet,
+                profile_baseline=pre["profile_baseline"])
+        raise AssertionError("profile verify failure must restore old bytes")
+    except Stop:
+        assert ftp.files == old and ftp.ops == ["write " + PROFILE_STATIC] * 2
     # Daily limit.
     many = dict(built, **{f"articles/a{i}/index.html": b"x" for i in range(AUTO_LIMIT + 1)})
     ftp = FakeFTP(built)
@@ -491,19 +548,22 @@ def test():
     log = deliver(built, ftp, "publish", "full", http(ftp), quiet, expect_digest=digest)
     assert log["site_digest"] == digest and log["result"].startswith("published")
     print("PASS: Tohoku CMS delivery: build digest pin (reviewed build only, server untouched otherwise), up-to-date no-op, ordered upload, preflight read-only, daily scope and limit, forecast scope (own files only, others skipped both ways) and limit, "
-          "robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped), self-test restores the server")
+          "profile-only scope with pinned live baseline, robots never changed, rollback on FTPS and HTTPS failure, build output checks (dotfiles skipped), self-test restores the server")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("mode", choices=("test", "preflight", "publish", "selftest", "digest"))
     cli.add_argument("--site", type=pathlib.Path)
-    cli.add_argument("--scope", choices=("auto", "full", "forecast", "contact-static"), default="auto")
+    cli.add_argument("--scope", choices=("auto", "full", "forecast", "contact-static", "profile-static"), default="auto")
     cli.add_argument("--log", type=pathlib.Path)
     cli.add_argument("--source-sha", help="Tohoku commit the build was made from (40 hex), recorded in the log")
     cli.add_argument("--expect-digest", help="publish/preflight: refuse unless the build digest equals this")
+    cli.add_argument("--profile-baseline", help="profile-static publish: reviewed production profile SHA-256 from preflight")
     cli.add_argument("--manifest", type=pathlib.Path, help="digest: also write the manifest (sha256sum format) here")
     args = cli.parse_args()
+    if args.scope == "profile-static" and args.mode == "selftest":
+        cli.error("profile-static accepts preflight or publish only")
     if args.mode == "test":
         test()
         return
@@ -530,7 +590,8 @@ def main():
             files = load_site(args.site)
             entry["site_digest"] = check_pin(files, args.expect_digest)  # before any connection
             server = Server.connect()
-            entry.update(deliver(files, server, args.mode, args.scope, expect_digest=args.expect_digest))
+            entry.update(deliver(files, server, args.mode, args.scope, expect_digest=args.expect_digest,
+                                 profile_baseline=args.profile_baseline))
     except Exception as exc:
         # Keep raw FTPS exception text (which may echo server details) out of the log.
         entry["error"] = str(exc) if isinstance(exc, Stop) else type(exc).__name__

@@ -27,6 +27,31 @@ on:
         options:
           - gemini-3.1-flash-lite-image
           - gemini-2.5-flash-image
+      use_madoka_ref:
+        description: '真栄田まどか参照シート（顔＋全身）を送信する'
+        required: false
+        default: false
+        type: boolean
+      badge:
+        description: '合成バッジ（例: #沖縄本島  季節・自然）'
+        required: false
+        default: ''
+        type: string
+      title:
+        description: '合成タイトル（\\n で改行可。空なら合成なし）'
+        required: false
+        default: ''
+        type: string
+      position:
+        description: 'タイトル配置隅（キャラと反対側）'
+        required: false
+        default: 'top-left'
+        type: choice
+        options:
+          - top-left
+          - top-right
+          - bottom-left
+          - bottom-right
       dry_run:
         description: 'ドライラン（true のままなら API を呼ばず課金ゼロで確認のみ）'
         required: true
@@ -71,10 +96,15 @@ jobs:
           ref: okinawa-local-blog
           path: blog-branch
 
-      - name: Install Pillow & run offline tests
+      - name: Install Pillow & fonts (if title overlay), run offline tests
+        env:
+          OVERLAY_TITLE: ${{ inputs.title }}
         run: |
           set -euo pipefail
           python3 -m pip install --quiet --disable-pip-version-check "$PILLOW"
+          if [ -n "$OVERLAY_TITLE" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          fi
           python3 -E ops/okinawa-local-blog/test_replace_image.py
 
       - name: Validate inputs & run dry-run check (zero API calls)
@@ -83,14 +113,24 @@ jobs:
           POST_ID: ${{ inputs.post_id }}
           IMAGE_PROMPT: ${{ inputs.prompt }}
           MODEL: ${{ inputs.model }}
+          USE_REF: ${{ inputs.use_madoka_ref }}
+          OVERLAY_BADGE: ${{ inputs.badge }}
+          OVERLAY_TITLE: ${{ inputs.title }}
+          OVERLAY_POS: ${{ inputs.position }}
         run: |
           set -euo pipefail
+          REF_ARGS=()
+          if [ "$USE_REF" = "true" ]; then
+            REF_ARGS+=(--ref=ops/okinawa-local-blog/refs/maeda_madoka_face_sheet.png --ref=ops/okinawa-local-blog/refs/maeda_madoka_body_sheet.png)
+          fi
           python3 -E ops/okinawa-local-blog/replace_image.py dry-run \
             --dir=blog-branch/content/local-blog/posts \
             --images=blog-branch/content/local-blog/images \
             --post="$POST_ID" \
             --model="$MODEL" \
+            --position="$OVERLAY_POS" \
             --monthly-limit="$MONTHLY_MAX_IMAGES" \
+            "${REF_ARGS[@]}" \
             --report="$RUNNER_TEMP/plan.json"
           echo "### Dry-run 確認（課金ゼロ）" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
@@ -165,20 +205,30 @@ jobs:
           POST_ID: ${{ inputs.post_id }}
           IMAGE_PROMPT: ${{ inputs.prompt }}
           MODEL: ${{ inputs.model }}
+          USE_REF: ${{ inputs.use_madoka_ref }}
+          OVERLAY_BADGE: ${{ inputs.badge }}
+          OVERLAY_TITLE: ${{ inputs.title }}
+          OVERLAY_POS: ${{ inputs.position }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           CONFIRM: ${{ inputs.confirm_paid_run }}
         run: |
           set -euo pipefail
+          REF_ARGS=()
+          if [ "$USE_REF" = "true" ]; then
+            REF_ARGS+=(--ref=ops/okinawa-local-blog/refs/maeda_madoka_face_sheet.png --ref=ops/okinawa-local-blog/refs/maeda_madoka_body_sheet.png)
+          fi
           python3 -E ops/okinawa-local-blog/replace_image.py generate \
             --dir=blog-branch/content/local-blog/posts \
             --images=blog-branch/content/local-blog/images \
             --post="$POST_ID" \
             --model="$MODEL" \
+            --position="$OVERLAY_POS" \
             --run-id="$RUN_ID" \
             --run-attempt="$RUN_ATTEMPT" \
             --monthly-limit="$MONTHLY_MAX_IMAGES" \
             --confirm-paid-run="$CONFIRM" \
+            "${REF_ARGS[@]}" \
             --report="$RUNNER_TEMP/result.json"
           echo "### 生成結果・月間集計" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"

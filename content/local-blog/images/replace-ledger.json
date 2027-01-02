@@ -5,9 +5,13 @@
     "post_id": "2027-01-02-okinawa-january-sunrise",
     "model": "gemini-3.1-flash-lite-image",
     "month": "2027-01",
-    "status": "reserved",
-    "calls": 0,
+    "status": "ok",
+    "calls": 1,
     "est_usd": 0.0336,
-    "reserved_at": "2027-01-02T10:32:42+09:00"
+    "reserved_at": "2027-01-02T10:32:42+09:00",
+    "called_at": "2027-01-02T10:32:43+09:00",
+    "http_status": 200,
+    "note": "ok",
+    "completed_at": "2027-01-02T01:32:46+00:00"
   }
 }

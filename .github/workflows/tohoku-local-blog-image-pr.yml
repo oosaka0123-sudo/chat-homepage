@@ -1,0 +1,224 @@
+# 東北サーファーKS 地域ブログ 単発1枚・PRレビュー方式の Gemini 画像生成ワークフロー
+# - 手動起動（workflow_dispatch）専用。既存の自動更新ワークフロー（tohoku-local-blog.yml）には一切影響しない
+# - 1回につき1枚限定・自動再試行なし・confirm_paid_api == 'yes' 必須
+# - 既存画像は tohoku-local-blog ブランチ上に保持したまま、別ブランチへ保存して PR を作成する
+# - 生成失敗・破損チェックNG時はコミット/push/PR作成を行わず既存画像を完全維持する
+name: Tohoku local blog image PR (single)
+
+on:
+  workflow_dispatch:
+    inputs:
+      post_id:
+        description: '対象記事ID（例: 2026-12-26-iwaki-winter-museums）'
+        required: true
+        type: string
+      prompt:
+        description: '画像生成プロンプト（空欄なら記事JSONから自動作成。文字・ロゴ・実在店先は禁止）'
+        required: false
+        default: ''
+        type: string
+      target_path:
+        description: '差し替え画像パス（空欄なら content/local-blog/images/<post_id>.webp）'
+        required: false
+        default: ''
+        type: string
+      model:
+        description: '使用モデル（有料API: 1K画像 1枚あたり約5〜6円）'
+        required: true
+        default: 'gemini-nano-banana-3'
+        type: choice
+        options:
+          - gemini-nano-banana-3
+          - gemini-nano-banana-2.1
+          - gemini-2.5-flash-image
+      use_model_ref:
+        description: '佐藤雪乃の参照画像（writer-yukino.webp）を添付する'
+        required: false
+        default: false
+        type: boolean
+      confirm_paid_api:
+        description: '有料Gemini APIを1回（1枚）だけ実行することに同意する（yes のみ実行）'
+        required: true
+        default: 'no'
+        type: choice
+        options:
+          - 'no'
+          - 'yes'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: tohoku-local-blog-image-pr-${{ inputs.post_id }}
+  cancel-in-progress: false
+
+env:
+  CONTENT_BRANCH: tohoku-local-blog
+  PILLOW: pillow==11.3.0
+
+jobs:
+  generate_pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Guard paid API confirmation
+        env:
+          CONFIRM_PAID: ${{ inputs.confirm_paid_api }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM_PAID" != "yes" ]; then
+            echo "::error::confirm_paid_api must be 'yes' to run paid Gemini image generation. Nothing was called."
+            exit 1
+          fi
+
+      - name: Guard GEMINI_API_KEY presence (never printed)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::GEMINI_API_KEY secret is not configured in this repository."
+            exit 1
+          fi
+
+      - name: Checkout trusted main scripts
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Checkout content branch (existing images preserved)
+        uses: actions/checkout@v4
+        with:
+          ref: tohoku-local-blog
+          path: blog-branch
+
+      - name: Install Pillow and run offline self-tests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check "$PILLOW"
+          python3 -E ops/tohoku-local-blog/test_image_pr.py
+
+      - name: Validate inputs and estimate cost (no API call)
+        id: plan
+        env:
+          POST_ID: ${{ inputs.post_id }}
+          TARGET_PATH: ${{ inputs.target_path }}
+          MODEL: ${{ inputs.model }}
+          PROMPT: ${{ inputs.prompt }}
+          USE_REF: ${{ inputs.use_model_ref }}
+        run: |
+          set -euo pipefail
+          ref_arg=()
+          if [ "$USE_REF" = "true" ]; then
+            ref_arg=("--ref-image=ops/tohoku-local-blog/writer-yukino.webp")
+          fi
+          meta="$(python3 -E ops/tohoku-local-blog/image_pr.py estimate \
+            --dir=blog-branch/content/local-blog/posts \
+            --post="$POST_ID" \
+            --target="$TARGET_PATH" \
+            --model="$MODEL" \
+            --prompt="$PROMPT" \
+            "${ref_arg[@]}")"
+          echo "$meta"
+          python3 - "$meta" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          d = json.loads(sys.argv[1])
+          assert d.get("ok") is True, d
+          print("target_rel=" + d["target_rel"])
+          print("model=" + d["model"])
+          print("estimated_usd=" + str(d["estimated_usd"]))
+          print("estimated_jpy=" + str(d["estimated_jpy"]))
+          PY
+          existing_bytes="0"
+          target_abs="blog-branch/$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["target_rel"])' "$meta")"
+          if [ -f "$target_abs" ]; then
+            existing_bytes="$(wc -c < "$target_abs" | tr -d ' ')"
+          fi
+          echo "existing_bytes=$existing_bytes" >> "$GITHUB_OUTPUT"
+
+      - name: Generate 1 image via Gemini API (no retry, integrity checked)
+        id: gen
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POST_ID: ${{ inputs.post_id }}
+          TARGET_REL: ${{ steps.plan.outputs.target_rel }}
+          MODEL: ${{ steps.plan.outputs.model }}
+          PROMPT: ${{ inputs.prompt }}
+          USE_REF: ${{ inputs.use_model_ref }}
+        run: |
+          set -euo pipefail
+          ref_arg=()
+          if [ "$USE_REF" = "true" ]; then
+            ref_arg=("--ref-image=ops/tohoku-local-blog/writer-yukino.webp")
+          fi
+          res="$(python3 -E ops/tohoku-local-blog/image_pr.py generate \
+            --dir=blog-branch/content/local-blog/posts \
+            --post="$POST_ID" \
+            --target="$TARGET_REL" \
+            --output="blog-branch/$TARGET_REL" \
+            --model="$MODEL" \
+            --prompt="$PROMPT" \
+            "${ref_arg[@]}")"
+          echo "$res"
+          python3 - "$res" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          d = json.loads(sys.argv[1])
+          assert d.get("ok") is True, d
+          print(f"bytes={d['bytes']}")
+          print(f"width={d['width']}")
+          print(f"height={d['height']}")
+          PY
+
+      - name: Push new branch and open PR against tohoku-local-blog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_ID: ${{ inputs.post_id }}
+          TARGET_REL: ${{ steps.plan.outputs.target_rel }}
+          MODEL: ${{ steps.plan.outputs.model }}
+          EST_USD: ${{ steps.plan.outputs.estimated_usd }}
+          EST_JPY: ${{ steps.plan.outputs.estimated_jpy }}
+          EXISTING_BYTES: ${{ steps.plan.outputs.existing_bytes }}
+          NEW_BYTES: ${{ steps.gen.outputs.bytes }}
+          NEW_W: ${{ steps.gen.outputs.width }}
+          NEW_H: ${{ steps.gen.outputs.height }}
+          USE_REF: ${{ inputs.use_model_ref }}
+        run: |
+          set -euo pipefail
+          cd blog-branch
+          BRANCH="tohoku-blog-image/${POST_ID}-${GITHUB_RUN_ID}"
+          git checkout -b "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$TARGET_REL"
+          if git diff --cached --quiet; then
+            echo "::notice::No file diff detected; skipping PR creation."
+            exit 0
+          fi
+          git commit -m "tohoku-local-blog: replace image for ${POST_ID} (${MODEL})"
+          git push origin "HEAD:${BRANCH}"
+          PR_URL="$(gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$CONTENT_BRANCH" \
+            --head "$BRANCH" \
+            --title "tohoku-local-blog: 画像生成・差し替え (${POST_ID})" \
+            --body "$(cat <<EOF
+          ## 東北地域ブログ 単発画像生成・差し替え PR
+
+          - **対象記事ID**: \`${POST_ID}\`
+          - **対象ファイル**: \`${TARGET_REL}\`
+          - **使用モデル**: \`${MODEL}\`（1回・1枚限定／自動再試行なし）
+          - **概算料金**: 約 \$${EST_USD}（約 ${EST_JPY} 円）
+          - **モデル参照画像添付**: \`${USE_REF}\`
+          - **生成画像検証**: PASS（\`${NEW_W}x${NEW_H}\` WebP・\`${NEW_BYTES}\` bytes・破損チェック済）
+          - **既存画像サイズ**: \`${EXISTING_BYTES}\` bytes（本PRをマージするまで \`${CONTENT_BRANCH}\` 上の既存画像は保持されます）
+
+          ### 確認・本番反映手順
+          1. Files changed タブで差し替え前後の画像を目視確認してください。
+          2. 問題なければこの PR をマージしてください（\`${CONTENT_BRANCH}\` に反映されます）。
+          3. マージ後、次回の毎時同期または \`Tohoku local blog\` ワークフローの手動実行（\`batch_posts\` 空）で本番 \`https://tohoku.rss7.net/local-blog/\` へ反映されます。
+          EOF
+          )")"
+          echo "Created PR: $PR_URL"

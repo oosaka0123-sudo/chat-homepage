@@ -13,5 +13,16 @@
     "http_status": 200,
     "note": "ok",
     "completed_at": "2027-01-02T01:32:46+00:00"
+  },
+  "run:53253796960": {
+    "run_id": "53253796960",
+    "run_attempt": 1,
+    "post_id": "2027-01-02-okinawa-january-sunrise",
+    "model": "gemini-3.1-flash-lite-image",
+    "month": "2027-01",
+    "status": "reserved",
+    "calls": 0,
+    "est_usd": 0.0336,
+    "reserved_at": "2027-01-02T14:24:15+09:00"
   }
 }

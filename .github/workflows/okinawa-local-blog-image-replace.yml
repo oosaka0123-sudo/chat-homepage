@@ -1,10 +1,11 @@
 # 沖縄サーファーOS 地域ブログ: 1記事・1枚限定 Gemini 画像生成＆差し替え PR ワークフロー
 # - 既存の自動更新ワークフロー（okinawa-local-blog.yml）には一切影響を与えない
 # - 手動実行（workflow_dispatch）のみ。スマホの GitHub 画面および Antigravity から起動可能
-# - 既定値は dry_run=true（課金APIを呼ばず、対象・モデル・概算料金だけを確認）
-# - 有料実行は dry_run=false かつ confirm_paid_run=YES_1_IMAGE の両方が必須
-# - 1回につき1枚限定・自動再試行なし・失敗時は既存画像を維持
-# - main には直接書かず、okinawa-local-blog 向けの PR のみを作成する（マージは人間承認後）
+# - 既定値は dry_run=true（課金APIを呼ばず、対象・モデル・概算料金・当月集計のみ確認）
+# - 有料実行は dry_run=false かつ confirm_paid_run=YES_1_IMAGE かつ run_attempt==1 が必須
+# - API 呼び出し前に replace-ledger.json へ run_id を予約 push し、再実行による重複課金を防止
+# - HTTP リダイレクト禁止・例外時の秘密情報非出力・1回につき1枚限定・自動再試行なし
+# - main には直接書かず、画像は okinawa-local-blog 向け PR のみ作成（マージは人間承認後）
 name: Okinawa local blog image replace (1 image PR)
 
 on:
@@ -47,6 +48,7 @@ concurrency:
 env:
   CONTENT_BRANCH: okinawa-local-blog
   PILLOW: pillow==11.3.0
+  MONTHLY_MAX_IMAGES: '30'
 
 jobs:
   replace-image:
@@ -54,7 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write        # creates a new PR branch only, never pushes to main or okinawa-local-blog directly
+      contents: write        # pushes reservation ledger / PR branch only, never main
       pull-requests: write   # opens a PR targeting okinawa-local-blog
     steps:
       - name: Checkout trusted code (main)
@@ -88,22 +90,28 @@ jobs:
             --images=blog-branch/content/local-blog/images \
             --post="$POST_ID" \
             --model="$MODEL" \
+            --monthly-limit="$MONTHLY_MAX_IMAGES" \
             --report="$RUNNER_TEMP/plan.json"
-          echo "### Dry-run 確認" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Dry-run 確認（課金ゼロ）" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stop here when dry_run is true
         if: inputs.dry_run
-        run: echo "dry_run=true のため API 呼び出しと PR 作成をスキップしました（課金ゼロ）。"
+        run: echo "dry_run=true のため API 呼び出し・予約・PR 作成をスキップしました（課金ゼロ）。"
 
-      - name: Require explicit paid confirmation
+      - name: Require first attempt & explicit paid confirmation
         if: ${{ !inputs.dry_run }}
         env:
           CONFIRM: ${{ inputs.confirm_paid_run }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo "::error::再実行（run_attempt=$RUN_ATTEMPT）は重複課金防止のため禁止されています。"
+            exit 1
+          fi
           if [ "$CONFIRM" != "YES_1_IMAGE" ]; then
             echo "::error::有料実行には confirm_paid_run に YES_1_IMAGE の入力が必要です。"
             exit 1
@@ -121,13 +129,44 @@ jobs:
           fi
           echo "GEMINI_API_KEY is configured (value hidden)."
 
-      - name: Generate 1 image & validate WebP (no auto-retry)
+      - name: Reserve run_id in replace-ledger.json before any paid call
         if: ${{ !inputs.dry_run }}
+        id: reserve
+        env:
+          POST_ID: ${{ inputs.post_id }}
+          IMAGE_PROMPT: ${{ inputs.prompt }}
+          MODEL: ${{ inputs.model }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 -E ops/okinawa-local-blog/replace_image.py reserve \
+            --dir=blog-branch/content/local-blog/posts \
+            --images=blog-branch/content/local-blog/images \
+            --post="$POST_ID" \
+            --model="$MODEL" \
+            --run-id="$RUN_ID" \
+            --run-attempt="$RUN_ATTEMPT" \
+            --monthly-limit="$MONTHLY_MAX_IMAGES"
+          cd blog-branch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content/local-blog/images/replace-ledger.json
+          git commit -m "Reserve single image replace run ${RUN_ID} for ${POST_ID}"
+          # Push must succeed before any paid API call is allowed.
+          git push origin HEAD:okinawa-local-blog
+          echo "reserved=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate 1 image & validate WebP (no auto-retry, no redirects)
+        if: ${{ !inputs.dry_run && steps.reserve.outputs.reserved == 'true' }}
+        id: gen
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           POST_ID: ${{ inputs.post_id }}
           IMAGE_PROMPT: ${{ inputs.prompt }}
           MODEL: ${{ inputs.model }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           CONFIRM: ${{ inputs.confirm_paid_run }}
         run: |
           set -euo pipefail
@@ -136,15 +175,34 @@ jobs:
             --images=blog-branch/content/local-blog/images \
             --post="$POST_ID" \
             --model="$MODEL" \
+            --run-id="$RUN_ID" \
+            --run-attempt="$RUN_ATTEMPT" \
+            --monthly-limit="$MONTHLY_MAX_IMAGES" \
             --confirm-paid-run="$CONFIRM" \
             --report="$RUNNER_TEMP/result.json"
-          echo "### 生成結果" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 生成結果・月間集計" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/result.json" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Push branch & open PR against okinawa-local-blog
-        if: ${{ !inputs.dry_run }}
+      - name: Record final ledger status on okinawa-local-blog
+        if: ${{ !inputs.dry_run && steps.reserve.outputs.reserved == 'true' && always() }}
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cd blog-branch
+          if [ -z "$(git status --porcelain -- content/local-blog/images/replace-ledger.json)" ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content/local-blog/images/replace-ledger.json
+          git commit -m "Record image replace result for run ${RUN_ID}"
+          git push origin HEAD:okinawa-local-blog
+
+      - name: Push image branch & open PR against okinawa-local-blog
+        if: ${{ !inputs.dry_run && steps.gen.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           POST_ID: ${{ inputs.post_id }}
@@ -168,4 +226,4 @@ jobs:
             --base "$CONTENT_BRANCH" \
             --head "$BRANCH" \
             --title "local-blog: ${POST_ID} の画像を差し替え (${MODEL})" \
-            --body "$(printf '沖縄サーファーOS 地域ブログのヒーロー画像（1記事・1枚限定）を差し替える PR です。\n\n- 対象記事: `%s`\n- モデル: `%s`\n- 自動再試行: なし（1回のみ）\n- 本番反映: この PR をレビュー・マージ後に既存ワークフローで反映されます\n\n```json\n%s\n```\n' "$POST_ID" "$MODEL" "$META")"
+            --body "$(printf '沖縄サーファーOS 地域ブログのヒーロー画像（1記事・1枚限定）を差し替える PR です。\n\n- 対象記事: `%s`\n- モデル: `%s`\n- 自動再試行: なし（1回のみ・リダイレクト禁止）\n- 重複課金防止: `replace-ledger.json` に `run_id` を記録済み\n- 本番反映: この PR をマージ後、既存の定期同期または `okinawa-local-blog.yml` の引数なし実行で反映されます\n\n```json\n%s\n```\n' "$POST_ID" "$MODEL" "$META")"

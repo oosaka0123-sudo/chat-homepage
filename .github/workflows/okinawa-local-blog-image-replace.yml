@@ -1,0 +1,171 @@
+# 沖縄サーファーOS 地域ブログ: 1記事・1枚限定 Gemini 画像生成＆差し替え PR ワークフロー
+# - 既存の自動更新ワークフロー（okinawa-local-blog.yml）には一切影響を与えない
+# - 手動実行（workflow_dispatch）のみ。スマホの GitHub 画面および Antigravity から起動可能
+# - 既定値は dry_run=true（課金APIを呼ばず、対象・モデル・概算料金だけを確認）
+# - 有料実行は dry_run=false かつ confirm_paid_run=YES_1_IMAGE の両方が必須
+# - 1回につき1枚限定・自動再試行なし・失敗時は既存画像を維持
+# - main には直接書かず、okinawa-local-blog 向けの PR のみを作成する（マージは人間承認後）
+name: Okinawa local blog image replace (1 image PR)
+
+on:
+  workflow_dispatch:
+    inputs:
+      post_id:
+        description: '差し替え対象の記事ID（例: 2027-01-02-okinawa-january-sunrise）'
+        required: true
+        type: string
+      prompt:
+        description: '画像生成プロンプト（16:9 想定・文字なし推奨）'
+        required: true
+        type: string
+      model:
+        description: '画像生成モデル（既定は推奨・最安の Nano Banana 2 Lite）'
+        required: true
+        default: 'gemini-3.1-flash-lite-image'
+        type: choice
+        options:
+          - gemini-3.1-flash-lite-image
+          - gemini-2.5-flash-image
+      dry_run:
+        description: 'ドライラン（true のままなら API を呼ばず課金ゼロで確認のみ）'
+        required: true
+        default: true
+        type: boolean
+      confirm_paid_run:
+        description: '有料実行確認（dry_run=false で1枚生成するときだけ YES_1_IMAGE と入力）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okinawa-local-blog-image-replace
+  cancel-in-progress: false
+
+env:
+  CONTENT_BRANCH: okinawa-local-blog
+  PILLOW: pillow==11.3.0
+
+jobs:
+  replace-image:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write        # creates a new PR branch only, never pushes to main or okinawa-local-blog directly
+      pull-requests: write   # opens a PR targeting okinawa-local-blog
+    steps:
+      - name: Checkout trusted code (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Checkout content branch (data only)
+        uses: actions/checkout@v4
+        with:
+          ref: okinawa-local-blog
+          path: blog-branch
+
+      - name: Install Pillow & run offline tests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check "$PILLOW"
+          python3 -E ops/okinawa-local-blog/test_replace_image.py
+
+      - name: Validate inputs & run dry-run check (zero API calls)
+        id: plan
+        env:
+          POST_ID: ${{ inputs.post_id }}
+          IMAGE_PROMPT: ${{ inputs.prompt }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          set -euo pipefail
+          python3 -E ops/okinawa-local-blog/replace_image.py dry-run \
+            --dir=blog-branch/content/local-blog/posts \
+            --images=blog-branch/content/local-blog/images \
+            --post="$POST_ID" \
+            --model="$MODEL" \
+            --report="$RUNNER_TEMP/plan.json"
+          echo "### Dry-run 確認" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop here when dry_run is true
+        if: inputs.dry_run
+        run: echo "dry_run=true のため API 呼び出しと PR 作成をスキップしました（課金ゼロ）。"
+
+      - name: Require explicit paid confirmation
+        if: ${{ !inputs.dry_run }}
+        env:
+          CONFIRM: ${{ inputs.confirm_paid_run }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM" != "YES_1_IMAGE" ]; then
+            echo "::error::有料実行には confirm_paid_run に YES_1_IMAGE の入力が必要です。"
+            exit 1
+          fi
+
+      - name: Check GEMINI_API_KEY presence (value is never printed)
+        if: ${{ !inputs.dry_run }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::GEMINI_API_KEY が未設定のため中断しました（既存画像を維持）。"
+            exit 1
+          fi
+          echo "GEMINI_API_KEY is configured (value hidden)."
+
+      - name: Generate 1 image & validate WebP (no auto-retry)
+        if: ${{ !inputs.dry_run }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POST_ID: ${{ inputs.post_id }}
+          IMAGE_PROMPT: ${{ inputs.prompt }}
+          MODEL: ${{ inputs.model }}
+          CONFIRM: ${{ inputs.confirm_paid_run }}
+        run: |
+          set -euo pipefail
+          python3 -E ops/okinawa-local-blog/replace_image.py generate \
+            --dir=blog-branch/content/local-blog/posts \
+            --images=blog-branch/content/local-blog/images \
+            --post="$POST_ID" \
+            --model="$MODEL" \
+            --confirm-paid-run="$CONFIRM" \
+            --report="$RUNNER_TEMP/result.json"
+          echo "### 生成結果" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/result.json" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push branch & open PR against okinawa-local-blog
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_ID: ${{ inputs.post_id }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          set -euo pipefail
+          BRANCH="image-replace/${POST_ID}-${GITHUB_RUN_ID}"
+          cd blog-branch
+          if [ -z "$(git status --porcelain -- "content/local-blog/images/${POST_ID}.webp")" ]; then
+            echo "::error::差し替え画像に変更がないため PR 作成を中止しました。"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add "content/local-blog/images/${POST_ID}.webp"
+          git commit -m "local-blog: replace hero image for ${POST_ID} (${MODEL})"
+          git push origin "HEAD:refs/heads/${BRANCH}"
+          META="$(cat "$RUNNER_TEMP/result.json")"
+          gh pr create \
+            --base "$CONTENT_BRANCH" \
+            --head "$BRANCH" \
+            --title "local-blog: ${POST_ID} の画像を差し替え (${MODEL})" \
+            --body "$(printf '沖縄サーファーOS 地域ブログのヒーロー画像（1記事・1枚限定）を差し替える PR です。\n\n- 対象記事: `%s`\n- モデル: `%s`\n- 自動再試行: なし（1回のみ）\n- 本番反映: この PR をレビュー・マージ後に既存ワークフローで反映されます\n\n```json\n%s\n```\n' "$POST_ID" "$MODEL" "$META")"

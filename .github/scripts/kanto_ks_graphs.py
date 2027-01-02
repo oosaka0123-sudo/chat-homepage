@@ -171,10 +171,25 @@ def sync_candidate(raw):
     require(one_replace(changed,new,old)==raw,'Non-script content changed')
     return changed
 
+def verify_sync_approval(before,after,expected_baseline,expected_target):
+    require(re.fullmatch('[0-9a-f]{64}',expected_baseline) is not None and
+            re.fullmatch('[0-9a-f]{64}',expected_target) is not None,
+            'Publish requires both preflight SHA-256 values')
+    require(full_sha(before)==expected_baseline,'Baseline changed; rerun preflight')
+    require(full_sha(after)==expected_target,'Target changed; rerun preflight')
+
 def sync_self_test():
     page=b'<main data-default-spot="kugenuma"><div id="ks-graphs"></div><script defer src="/'+SYNC_OLD.encode()+b'"></script><p>keep</p></main>'
     after=sync_candidate(page)
     require(after!=page and sync_candidate(after)==after,'Idempotence failed')
+    verify_sync_approval(page,after,full_sha(page),full_sha(after))
+    for baseline,target in (('',full_sha(after)),(full_sha(page),''),
+                            ('0'*64,full_sha(after)),(full_sha(page),'0'*64),
+                            ('invalid',full_sha(after)),(full_sha(page),'invalid')):
+        try: verify_sync_approval(page,after,baseline,target)
+        except RuntimeError: continue
+        raise RuntimeError('Unsafe approval digest accepted')
+    print('PASS exact baseline and target approval; missing/mismatched/malformed values rejected',flush=True)
     for bad in (page+page,page.replace(b'kugenuma',b'taito'),page.replace(SYNC_OLD.encode(),b'unknown.js')):
         try: sync_candidate(bad)
         except RuntimeError: continue
@@ -193,8 +208,7 @@ def sync_kugenuma(mode,new_source):
         print('Kugenuma target SHA-256: '+full_sha(after),flush=True)
         print('Kugenuma writes: '+str(int(before!=after)),flush=True)
         if mode=='kugenuma-preflight': return
-        expected='785e855dce0d6c8cc0a9a9f0be5329a7cc6139b2a7aace945dfa2b2b7d602b6a'
-        require(re.fullmatch('[0-9a-f]{64}',expected) is not None and baseline==expected,'Baseline changed; rerun preflight')
+        verify_sync_approval(before,after,os.environ.get('APPROVED_BASELINE',''),os.environ.get('APPROVED_TARGET',''))
         if before==after: return
         require(public_read(conn,SYNC_PAGE)==before,'Concurrent edit; stop')
         try:

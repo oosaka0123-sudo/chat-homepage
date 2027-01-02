@@ -12,7 +12,7 @@
     return n;
   }
   function safeUrl(u) {
-    return typeof u === "string" && /^\/local-blog\/[a-z0-9\-\/.]+$/.test(u) && u.indexOf("..") < 0 ? u : "";
+    return typeof u === "string" && /^\/local-blog\/[a-z0-9\-\/.]+(?:\?v=[0-9a-f]{6,16})?$/.test(u) && u.indexOf("..") < 0 ? u : "";
   }
   function card(p, heading) {
     var url = safeUrl(p.url), img = safeUrl(p.image);
@@ -150,7 +150,16 @@
     function refresh() {
       load().then(function (posts) {
       var ids = posts.map(function (p) { return p.id; }).join(",");
-      if (ids === (list.getAttribute("data-ids") || "")) return;
+      if (ids === (list.getAttribute("data-ids") || "")) {
+        var byUrl = {};
+        posts.forEach(function (p) { var u = safeUrl(p.url), im = safeUrl(p.image); if (u && im) byUrl[u] = im; });
+        Array.prototype.forEach.call(list.querySelectorAll("a.tlb-card"), function (a) {
+          var nextImg = byUrl[a.getAttribute("href") || ""];
+          var elImg = a.querySelector("img");
+          if (nextImg && elImg && elImg.getAttribute("src") !== nextImg) elImg.setAttribute("src", nextImg);
+        });
+        return;
+      }
       var frag = document.createDocumentFragment();
       posts.forEach(function (p) { var c = card(p, "h2"); if (c) frag.appendChild(c); });
       list.textContent = "";

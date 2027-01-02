@@ -11,7 +11,7 @@
     return n;
   }
   function safeUrl(u) {
-    return typeof u === "string" && /^\/local-blog\/[a-z0-9\-\/.]+$/.test(u) && u.indexOf("..") < 0 ? u : "";
+    return typeof u === "string" && /^\/local-blog\/[a-z0-9\-\/.]+(?:\?v=[0-9a-f]{6,16})?$/.test(u) && u.indexOf("..") < 0 ? u : "";
   }
   function card(p) {
     var url = safeUrl(p.url), img = safeUrl(p.image);

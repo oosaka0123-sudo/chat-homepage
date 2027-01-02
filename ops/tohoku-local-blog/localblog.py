@@ -588,8 +588,12 @@ def _page(cfg: dict, shell: dict, title: str, description: str, canonical: str, 
 
 
 def _image_url(post: dict, images: dict[str, bytes]) -> str:
-    base = f'/local-blog/{post["_id"]}/'
-    return base + ("hero.webp" if post["_id"] in images else "art.svg")
+    pid = post["_id"]
+    base = f"/local-blog/{pid}/"
+    if pid in images:
+        ver = hashlib.sha256(images[pid]).hexdigest()[:8]
+        return f"{base}hero.webp?v={ver}"
+    return base + "art.svg"
 
 
 def _card(post: dict, cfg: dict, images: dict[str, bytes], heading: str = "h2") -> str:
@@ -741,7 +745,7 @@ def render_post(post: dict, posts: list[dict], cfg: dict, images: dict[str, byte
             + (f'<nav class="tlb-spot-links" aria-label="この地域のポイント">{spot_links}</nav>' if spot_links else "") +
             "</article>" + _writer() + _share() +
             '<p class="tlb-back"><a href="/local-blog/">地域ブログの一覧へ →</a></p>' + related_html + "</div>")
-    og_image = cfg["site"] + img if img.endswith(".webp") else ""
+    og_image = cfg["site"] + img if img.split("?", 1)[0].endswith(".webp") else ""
     return _page(cfg, shell, f'{post["title"]}｜東北の地域ブログ｜東北サーファーTS', post["description"],
                  f'{cfg["site"]}/local-blog/{post["_id"]}/', body, version, og_image, "article")
 

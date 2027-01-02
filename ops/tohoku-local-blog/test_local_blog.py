@@ -494,6 +494,19 @@ def test_index_card_presentation_only():
                f"index style leaked into {path}")
 
 
+def test_image_cache_bust():
+    p = sample()
+    img1 = b"RIFF" + b"\x00\x00\x00\x00" + b"WEBP" + b"A" * 2000
+    img2 = b"RIFF" + b"\x00\x00\x00\x00" + b"WEBP" + b"B" * 2000
+    out1 = lb.build({p["_id"]: p}, CFG, {p["_id"]: img1}, now=dt.datetime.fromisoformat("2026-12-14T12:00:00+09:00"), log=lambda m: None, shell=SHELL)
+    out2 = lb.build({p["_id"]: p}, CFG, {p["_id"]: img2}, now=dt.datetime.fromisoformat("2026-12-14T12:00:00+09:00"), log=lambda m: None, shell=SHELL)
+    u1 = json.loads(out1["local-blog/posts.json"])["posts"][0]["image"]
+    u2 = json.loads(out2["local-blog/posts.json"])["posts"][0]["image"]
+    ok("hero.webp?v=" in u1 and "hero.webp?v=" in u2 and u1 != u2, f"image URL hash changes when image bytes change: {u1} vs {u2}")
+    post_html = out1[f'local-blog/{p["_id"]}/index.html'].decode()
+    ok(u1 in post_html and f'property="og:image" content="{CFG["site"]}{u1}"' in post_html, "post HTML and og:image use versioned hero.webp URL")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

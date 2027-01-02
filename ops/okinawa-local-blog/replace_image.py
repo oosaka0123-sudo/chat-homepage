@@ -6,18 +6,23 @@ workflow_dispatch（および Antigravity / スマホ GitHub 画面）から安�
 
 セキュリティ・課金ガード:
   - API キーは環境変数 GEMINI_API_KEY から読み、HTTP ヘッダ x-goog-api-key にのみ渡す
-  - キー値・応答ヘッダ・生のエラー本文は標準出力/標準エラー/メタデータに出さない
+  - HTTP リダイレクト（301/302/303/307/308）を完全禁止し、キー転送リスクを排除
+  - キー値・応答ヘッダ・生の例外/エラー本文は標準出力/標準エラー/メタデータに出さない
+  - replace-ledger.json により run_id / run_attempt==1 を事前予約し、再実行による重複課金を防止
+  - 月間上限（既定30枚）および月間概算費用（USD/JPY）を自動集計
   - 1実行につき1記事・最大1回の HTTP 呼び出し（429/503 でも自動再試行しない）
   - 失敗・破損・サイズ超過時は既存 .webp を一切変更しない
-  - dry-run ではネットワーク/API を一切呼ばず、対象記事・モデル・概算料金だけを表示する
+  - dry-run ではネットワーク/API を一切呼ばず、対象記事・モデル・概算料金・当月集計のみ表示
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import io
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -43,16 +48,48 @@ ALLOWED_MODELS: dict[str, dict[str, str]] = {
     },
 }
 DEFAULT_MODEL = "gemini-3.1-flash-lite-image"
+LEDGER_FILENAME = "replace-ledger.json"
+DEFAULT_MONTHLY_LIMIT = 30
+USD_TO_JPY_EST = 150.0
 MAX_PROMPT_CHARS = 4000
 MAX_BYTES = existing_image.MAX_BYTES
 WIDTH = 1200
 HEIGHT = 675
+RUN_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Disallow all HTTP redirects so x-goog-api-key can never follow to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "redirect blocked",
+            headers,
+            None,
+        )
+
+
+def sanitize_text(text: str, secret: str = "") -> str:
+    """Redact API key substrings and cap message length for safe logging."""
+    cleaned = str(text or "")
+    if secret:
+        cleaned = cleaned.replace(secret, "[REDACTED]")
+    cleaned = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED]", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned[:200]
 
 
 def sha256_file(path: Path) -> str:
     if not path.is_file():
         return ""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def current_month_jst() -> str:
+    return localblog.now_jst().strftime("%Y-%m")
 
 
 def validate_inputs(post_id: str, model: str, prompt: str, posts: dict) -> tuple[str, str, str]:
@@ -71,6 +108,102 @@ def validate_inputs(post_id: str, model: str, prompt: str, posts: dict) -> tuple
     if len(text) > MAX_PROMPT_CHARS:
         raise ValueError(f"prompt exceeds {MAX_PROMPT_CHARS} characters")
     return pid, mdl, text
+
+
+def load_ledger(images_dir: Path) -> dict:
+    path = images_dir / LEDGER_FILENAME
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("replace-ledger is not a JSON object")
+    return data
+
+
+def save_ledger(images_dir: Path, ledger: dict) -> None:
+    images_dir.mkdir(parents=True, exist_ok=True)
+    # Keep ~18 months of entries (or latest 500 runs).
+    keep = dict(sorted(ledger.items())[-500:])
+    tmp = images_dir / f".{LEDGER_FILENAME}.tmp"
+    tmp.write_text(json.dumps(keep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(images_dir / LEDGER_FILENAME)
+
+
+def summarize_month(ledger: dict, month: str, monthly_limit: int = DEFAULT_MONTHLY_LIMIT) -> dict:
+    if not MONTH_RE.match(month):
+        raise ValueError(f"invalid month format: {month}")
+    total_reserved = 0
+    succeeded = 0
+    failed = 0
+    est_usd = 0.0
+    for entry in ledger.values():
+        if not isinstance(entry, dict) or entry.get("month") != month:
+            continue
+        total_reserved += 1
+        status = entry.get("status")
+        if status == "ok":
+            succeeded += 1
+        elif status == "failed":
+            failed += 1
+        try:
+            est_usd += float(entry.get("est_usd", 0.0))
+        except (TypeError, ValueError):
+            pass
+    return {
+        "month": month,
+        "reserved_or_called": total_reserved,
+        "succeeded": succeeded,
+        "failed": failed,
+        "estimated_usd_total": round(est_usd, 4),
+        "estimated_jpy_total": round(est_usd * USD_TO_JPY_EST),
+        "monthly_limit": monthly_limit,
+        "remaining": max(0, monthly_limit - total_reserved),
+    }
+
+
+def reserve_run(
+    images_dir: Path,
+    run_id: str,
+    run_attempt: int,
+    pid: str,
+    model: str,
+    month: str | None = None,
+    monthly_limit: int = DEFAULT_MONTHLY_LIMIT,
+) -> dict:
+    """Reserve exactly one paid call for a run_id (must be attempt 1 and under monthly cap)."""
+    if not RUN_ID_RE.match(run_id or ""):
+        raise ValueError("invalid run_id")
+    if int(run_attempt) != 1:
+        raise ValueError("re-run blocked (run_attempt must be 1 to prevent duplicate billing)")
+    if model not in ALLOWED_MODELS:
+        raise ValueError(f"model is not allowed: {model}")
+    target_month = month or current_month_jst()
+    ledger = load_ledger(images_dir)
+    key = f"run:{run_id}"
+    if key in ledger:
+        raise ValueError(f"run_id already reserved ({ledger[key].get('status')}); duplicate billing blocked")
+    summary = summarize_month(ledger, target_month, monthly_limit)
+    if summary["reserved_or_called"] >= monthly_limit:
+        raise ValueError(f"monthly limit reached ({summary['reserved_or_called']}/{monthly_limit} for {target_month})")
+    now_iso = localblog.now_jst().isoformat(timespec="seconds")
+    entry = {
+        "run_id": run_id,
+        "run_attempt": int(run_attempt),
+        "post_id": pid,
+        "model": model,
+        "month": target_month,
+        "status": "reserved",
+        "calls": 0,
+        "est_usd": float(ALLOWED_MODELS[model]["est_usd_1k"]),
+        "reserved_at": now_iso,
+    }
+    ledger[key] = entry
+    save_ledger(images_dir, ledger)
+    return {
+        "ok": True,
+        "reserved": entry,
+        "month_summary": summarize_month(ledger, target_month, monthly_limit),
+    }
 
 
 def build_request_body(prompt: str) -> bytes:
@@ -136,8 +269,9 @@ def verify_webp_bytes(data: bytes) -> tuple[int, int, int]:
 
 
 def http_call_once(model: str, api_key: str):
-    """Perform at most one HTTP POST with the key placed strictly in x-goog-api-key header."""
+    """Perform at most one HTTP POST with redirects blocked and key strictly in header."""
     url = endpoint_for(model)
+    opener = urllib.request.build_opener(NoRedirectHandler())
 
     def call(body: bytes) -> tuple[int, bytes]:
         req = urllib.request.Request(
@@ -150,20 +284,30 @@ def http_call_once(model: str, api_key: str):
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with opener.open(req, timeout=180) as resp:
                 return resp.status, resp.read(existing_image.MAX_RAW * 2)
         except urllib.error.HTTPError as exc:
-            # Never return raw response body or headers to avoid accidental secret/echo leaks.
+            # Never return raw response body or headers to avoid secret/echo leaks.
             return exc.code, b""
-        except OSError:
+        except Exception:  # noqa: BLE001
+            # Never propagate raw urllib/SSL exceptions that may contain URLs or credentials.
             return 0, b""
 
     return call
 
 
-def plan_report(pid: str, model: str, prompt: str, images_dir: Path) -> dict:
+def plan_report(
+    pid: str,
+    model: str,
+    prompt: str,
+    images_dir: Path,
+    monthly_limit: int = DEFAULT_MONTHLY_LIMIT,
+    month: str | None = None,
+) -> dict:
     target = images_dir / f"{pid}.webp"
     meta = ALLOWED_MODELS[model]
+    target_month = month or current_month_jst()
+    ledger = load_ledger(images_dir)
     return {
         "mode": "dry-run",
         "post_id": pid,
@@ -173,11 +317,13 @@ def plan_report(pid: str, model: str, prompt: str, images_dir: Path) -> dict:
         "estimated_cost_jpy_note": meta["est_jpy_note"],
         "max_api_calls": 1,
         "auto_retry": False,
+        "redirects_allowed": False,
         "prompt_chars": len(prompt),
         "target_path": str(target),
         "existing_image_present": target.is_file(),
         "existing_image_bytes": target.stat().st_size if target.is_file() else 0,
         "existing_image_sha256": sha256_file(target),
+        "month_summary": summarize_month(ledger, target_month, monthly_limit),
     }
 
 
@@ -187,39 +333,88 @@ def generate_and_replace(
     prompt: str,
     images_dir: Path,
     call,
+    run_id: str | None = None,
+    api_key_for_scrub: str = "",
+    monthly_limit: int = DEFAULT_MONTHLY_LIMIT,
 ) -> dict:
-    """Call API strictly once; replace target WebP atomically only if fully valid."""
+    """Call API strictly once; if run_id is supplied, enforce a fresh reservation in replace-ledger.json."""
     target = images_dir / f"{pid}.webp"
     existed_before = target.is_file()
     prev_bytes = target.stat().st_size if existed_before else 0
     prev_sha = sha256_file(target)
 
-    status, answer = call(build_request_body(prompt))
+    ledger: dict | None = None
+    entry: dict | None = None
+    key = f"run:{run_id}" if run_id else ""
+    if run_id:
+        ledger = load_ledger(images_dir)
+        entry = ledger.get(key)
+        if (
+            not isinstance(entry, dict)
+            or entry.get("run_id") != run_id
+            or entry.get("post_id") != pid
+            or entry.get("status") != "reserved"
+            or int(entry.get("calls", 0)) != 0
+        ):
+            return {
+                "ok": False,
+                "post_id": pid,
+                "model": model,
+                "http_status": 0,
+                "error": "missing fresh reservation for run_id; API call blocked",
+                "existing_image_kept": existed_before,
+                "existing_image_sha256": prev_sha,
+            }
+        entry["calls"] = 1
+        entry["called_at"] = localblog.now_jst().isoformat(timespec="seconds")
+        ledger[key] = entry
+        save_ledger(images_dir, ledger)  # record call BEFORE making the network request
+
+    try:
+        status, answer = call(build_request_body(prompt))
+    except Exception:  # noqa: BLE001
+        status, answer = 0, b""
+
+    def finalize(result: dict) -> dict:
+        if ledger is not None and entry is not None:
+            entry["status"] = "ok" if result.get("ok") else "failed"
+            entry["http_status"] = int(result.get("http_status", 200 if result.get("ok") else 0))
+            entry["note"] = sanitize_text(result.get("error", "ok"), api_key_for_scrub)
+            entry["completed_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+            ledger[key] = entry
+            save_ledger(images_dir, ledger)
+            result["month_summary"] = summarize_month(ledger, entry["month"], monthly_limit)
+        return result
+
     if status != 200:
-        return {
-            "ok": False,
-            "post_id": pid,
-            "model": model,
-            "http_status": status,
-            "error": f"API call failed with status {status} (no retry performed; existing image kept)",
-            "existing_image_kept": existed_before,
-            "existing_image_sha256": prev_sha,
-        }
+        return finalize(
+            {
+                "ok": False,
+                "post_id": pid,
+                "model": model,
+                "http_status": status,
+                "error": f"API call failed with status {status} (no retry performed; existing image kept)",
+                "existing_image_kept": existed_before,
+                "existing_image_sha256": prev_sha,
+            }
+        )
 
     try:
         raw_img = existing_image.extract(answer)
         webp = to_site_webp(raw_img)
         w, h, size = verify_webp_bytes(webp)
     except Exception as exc:  # noqa: BLE001
-        return {
-            "ok": False,
-            "post_id": pid,
-            "model": model,
-            "http_status": 200,
-            "error": f"image validation failed ({exc}); existing image kept",
-            "existing_image_kept": existed_before,
-            "existing_image_sha256": prev_sha,
-        }
+        return finalize(
+            {
+                "ok": False,
+                "post_id": pid,
+                "model": model,
+                "http_status": 200,
+                "error": f"image validation failed ({sanitize_text(str(exc), api_key_for_scrub)}); existing image kept",
+                "existing_image_kept": existed_before,
+                "existing_image_sha256": prev_sha,
+            }
+        )
 
     images_dir.mkdir(parents=True, exist_ok=True)
     tmp = images_dir / f".{pid}.webp.tmp"
@@ -231,42 +426,49 @@ def generate_and_replace(
     except Exception as exc:  # noqa: BLE001
         if tmp.exists():
             tmp.unlink(missing_ok=True)
-        return {
-            "ok": False,
-            "post_id": pid,
-            "model": model,
-            "http_status": 200,
-            "error": f"failed to write output ({exc}); existing image kept",
-            "existing_image_kept": existed_before,
-            "existing_image_sha256": prev_sha,
-        }
+        return finalize(
+            {
+                "ok": False,
+                "post_id": pid,
+                "model": model,
+                "http_status": 200,
+                "error": f"failed to write output ({sanitize_text(str(exc), api_key_for_scrub)}); existing image kept",
+                "existing_image_kept": existed_before,
+                "existing_image_sha256": prev_sha,
+            }
+        )
 
     new_sha = sha256_file(target)
     meta = ALLOWED_MODELS[model]
-    return {
-        "ok": True,
-        "post_id": pid,
-        "model": model,
-        "model_label": meta["label"],
-        "estimated_cost_usd": meta["est_usd_1k"],
-        "estimated_cost_jpy_note": meta["est_jpy_note"],
-        "width": w,
-        "height": h,
-        "bytes": size,
-        "new_sha256": new_sha,
-        "previous_bytes": prev_bytes,
-        "previous_sha256": prev_sha,
-    }
+    return finalize(
+        {
+            "ok": True,
+            "post_id": pid,
+            "model": model,
+            "model_label": meta["label"],
+            "estimated_cost_usd": meta["est_usd_1k"],
+            "estimated_cost_jpy_note": meta["est_jpy_note"],
+            "width": w,
+            "height": h,
+            "bytes": size,
+            "new_sha256": new_sha,
+            "previous_bytes": prev_bytes,
+            "previous_sha256": prev_sha,
+        }
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Safe single-image Gemini replacement for Okinawa local blog")
-    ap.add_argument("command", choices=["dry-run", "generate"])
+    ap.add_argument("command", choices=["dry-run", "reserve", "generate"])
     ap.add_argument("--dir", action="append", required=True, help="Posts directory")
     ap.add_argument("--images", required=True, help="Images directory")
     ap.add_argument("--post", required=True, help="Target post ID (YYYY-MM-DD-slug)")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="Allowlisted Gemini image model")
-    ap.add_argument("--prompt", default="", help="Prompt text (or pass via PROMPT env var)")
+    ap.add_argument("--prompt", default="", help="Prompt text (or pass via IMAGE_PROMPT env var)")
+    ap.add_argument("--run-id", default="", help="Unique workflow run ID for duplicate-billing guard")
+    ap.add_argument("--run-attempt", type=int, default=1, help="Workflow run attempt (must be 1)")
+    ap.add_argument("--monthly-limit", type=int, default=DEFAULT_MONTHLY_LIMIT, help="Max images per month")
     ap.add_argument("--confirm-paid-run", default="", help="Must be YES_1_IMAGE for generate")
     ap.add_argument("--report", default="", help="Optional path to write JSON report (no secrets)")
     args = ap.parse_args(argv)
@@ -279,12 +481,31 @@ def main(argv: list[str] | None = None) -> int:
     try:
         pid, model, clean_prompt = validate_inputs(args.post, args.model, prompt, posts)
     except ValueError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: {sanitize_text(str(exc))}", file=sys.stderr)
         return 2
 
     images_dir = Path(args.images)
     if args.command == "dry-run":
-        report = plan_report(pid, model, clean_prompt, images_dir)
+        report = plan_report(pid, model, clean_prompt, images_dir, monthly_limit=args.monthly_limit)
+        out = json.dumps(report, ensure_ascii=False, indent=2)
+        if args.report:
+            Path(args.report).write_text(out + "\n", encoding="utf-8")
+        print(out)
+        return 0
+
+    if args.command == "reserve":
+        try:
+            report = reserve_run(
+                images_dir,
+                run_id=args.run_id,
+                run_attempt=args.run_attempt,
+                pid=pid,
+                model=model,
+                monthly_limit=args.monthly_limit,
+            )
+        except ValueError as exc:
+            print(f"ERROR: {sanitize_text(str(exc))}", file=sys.stderr)
+            return 2
         out = json.dumps(report, ensure_ascii=False, indent=2)
         if args.report:
             Path(args.report).write_text(out + "\n", encoding="utf-8")
@@ -294,13 +515,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.confirm_paid_run != "YES_1_IMAGE":
         print("ERROR: --confirm-paid-run=YES_1_IMAGE is required for paid generate mode", file=sys.stderr)
         return 2
+    if args.run_attempt != 1:
+        print("ERROR: re-run blocked (run_attempt must be 1)", file=sys.stderr)
+        return 2
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         print("ERROR: GEMINI_API_KEY is not set; existing image kept", file=sys.stderr)
         return 1
 
-    report = generate_and_replace(pid, model, clean_prompt, images_dir, http_call_once(model, api_key))
+    report = generate_and_replace(
+        pid,
+        model,
+        clean_prompt,
+        images_dir,
+        http_call_once(model, api_key),
+        run_id=args.run_id or None,
+        api_key_for_scrub=api_key,
+        monthly_limit=args.monthly_limit,
+    )
     out = json.dumps(report, ensure_ascii=False, indent=2)
     if args.report:
         Path(args.report).write_text(out + "\n", encoding="utf-8")

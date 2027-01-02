@@ -26,10 +26,10 @@ on:
         description: preflight = read-only comparison; publish = upload changed files; selftest = temporary test file only
       scope:
         type: choice
-        options: [auto, full, contact-static]
+        options: [auto, full, contact-static, profile-static]
         default: auto
         required: true
-        description: auto = articles/home/sitemap; contact-static = five info/contact files only; full = any built file (robots.txt never)
+        description: auto = articles/home/sitemap; contact-static = five info/contact files only; profile-static = existing profile/index.html only; full = any built file (robots.txt never)
       source_sha:
         type: string
         required: false
@@ -38,6 +38,10 @@ on:
         type: string
         required: false
         description: publish - required, the build digest preflight reported (refused if the build differs)
+      profile_baseline:
+        type: string
+        required: false
+        description: profile-static publish - SHA-256 of the live profile reported by preflight
 permissions:
   contents: read
 concurrency:
@@ -64,12 +68,17 @@ jobs:
           MODE: ${{ inputs.mode }}
           PIN_SHA: ${{ inputs.source_sha }}
           PIN_DIGEST: ${{ inputs.site_digest }}
+          SCOPE: ${{ inputs.scope }}
+          PROFILE_BASELINE: ${{ inputs.profile_baseline }}
         run: |
           set -euo pipefail
           if [ -n "$PIN_SHA" ] && ! [[ "$PIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::source_sha must be a full 40-character commit id"; exit 1; fi
           if [ -n "$PIN_DIGEST" ] && ! [[ "$PIN_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then echo "::error::site_digest must be 64 hex characters"; exit 1; fi
           if [ "$MODE" = publish ] && { [ -z "$PIN_SHA" ] || [ -z "$PIN_DIGEST" ]; }; then
             echo "::error::publish needs source_sha and site_digest from a preflight run"; exit 1
+          fi
+          if [ "$MODE" = publish ] && [ "$SCOPE" = profile-static ] && ! [[ "$PROFILE_BASELINE" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::profile-static publish needs profile_baseline from preflight"; exit 1
           fi
       - name: Require the Tohoku read-only deploy key
         if: github.event_name != 'pull_request' && inputs.mode != 'selftest'
@@ -121,13 +130,15 @@ jobs:
           TOHOKU_SHA: ${{ steps.build.outputs.sha }}
           BUILD_DIGEST: ${{ steps.build.outputs.digest }}
           PIN_DIGEST: ${{ inputs.site_digest }}
+          PROFILE_BASELINE: ${{ inputs.profile_baseline }}
           CONFIRM_TOHOKU: tohoku.rss7.net
           TOHOKU_FTP_USER: ${{ secrets.CHAT_FTP_USER }}
           TOHOKU_FTP_PASSWORD: ${{ secrets.CHAT_FTP_PASSWORD }}
         run: |
           set -euo pipefail
           case "$MODE" in preflight|publish|selftest) ;; *) exit 1 ;; esac
-          case "$SCOPE" in auto|full|contact-static) ;; *) exit 1 ;; esac
+          case "$SCOPE" in auto|full|contact-static|profile-static) ;; *) exit 1 ;; esac
+          if [ "$SCOPE" = profile-static ] && [ "$MODE" = selftest ]; then echo "::error::profile-static accepts preflight or publish only"; exit 1; fi
           status=0
           if [ "$MODE" = selftest ]; then
             python3 -E ops/tohoku-cms-daily/deploy.py selftest --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
@@ -135,7 +146,7 @@ jobs:
             # Manual publish: the digest preflight reported. Scheduled run: the digest of this job's own build.
             expect="${PIN_DIGEST:-$BUILD_DIGEST}"
             python3 -E ops/tohoku-cms-daily/deploy.py "$MODE" --site "$RUNNER_TEMP/site" --scope "$SCOPE" \
-              --source-sha "$TOHOKU_SHA" --expect-digest "$expect" \
+              --source-sha "$TOHOKU_SHA" --expect-digest "$expect" --profile-baseline "$PROFILE_BASELINE" \
               --log "$RUNNER_TEMP/tohoku-cms-delivery.json" || status=$?
           fi
           { echo '```json'; cat "$RUNNER_TEMP/tohoku-cms-delivery.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
